@@ -225,31 +225,28 @@ async def check_promotion_eligible(member: discord.Member, stats: Dict[str, int]
         ping_text = hicom_role.mention if hicom_role else "@High Command"
         
         promotion_embed = create_styled_embed(
-            "🎉 Promotion Ready!",
+            "Promotion Ready",
             f"{ping_text}\n\n"
-            f"**Member:** {member.mention} ({member.display_name})\n"
-            f"**Current Rank:** {current_rank}\n"
-            f"**Ready for:** {next_rank}\n\n"
-            f"**Requirements Met:**",
+            f"**{member.mention}** · {member.display_name}\n"
+            f"{current_rank} → **{next_rank}**",
             UIStyle.COLOR_SUCCESS
         )
-        
-        # Show what they completed
+
         requirements_text = []
         if req_events > 0:
-            requirements_text.append(f"✅ Events: {total_att}/{req_events}")
+            requirements_text.append(f"Events `{total_att}/{req_events}`")
         if req_warfare > 0:
-            requirements_text.append(f"✅ Warfare: {warfare_att}/{req_warfare}")
+            requirements_text.append(f"Warfare `{warfare_att}/{req_warfare}`")
         if req_training > 0:
-            requirements_text.append(f"✅ Training: {training_att}/{req_training}")
+            requirements_text.append(f"Training `{training_att}/{req_training}`")
         if req_duels > 0:
-            requirements_text.append(f"✅ Duels: {duels_won}/{req_duels}")
+            requirements_text.append(f"Duels `{duels_won}/{req_duels}`")
         if req_quiz:
-            requirements_text.append(f"✅ Quiz: Passed")
-        
+            requirements_text.append("Quiz passed")
+
         promotion_embed.add_field(
-            name="Completed Requirements",
-            value="\n".join(requirements_text),
+            name="Requirements",
+            value=" · ".join(requirements_text),
             inline=False
         )
         
@@ -558,34 +555,31 @@ async def get_user_stats(discord_id: int) -> Dict[str, int]:
 
 def make_progress_bar(current: int, required: int, length: int = 10) -> str:
     if required <= 0:
-        return "[──────────]"
+        return "─" * length
     ratio = max(0.0, min(1.0, current / required))
     filled = int(round(ratio * length))
-    bar = "█" * filled + "─" * (length - filled)
-    return f"[{bar}]"
+    return "▓" * filled + "░" * (length - filled)
+
+
+def status_mark(done: bool) -> str:
+    return "✓" if done else "·"
 
 
 # =========================
-# ENHANCED UI COMPONENTS
+# UI COMPONENTS
 # =========================
 
 class UIStyle:
-    """Centralized styling for all UI components"""
-    COLOR_PRIMARY = discord.Color.from_rgb(138, 43, 226)  # Purple
-    COLOR_SUCCESS = discord.Color.green()
-    COLOR_ERROR = discord.Color.red()
-    COLOR_INFO = discord.Color.blue()
-    COLOR_WARNING = discord.Color.orange()
-    
-    EMOJI_SUCCESS = "✅"
-    EMOJI_ERROR = "❌"
-    EMOJI_WARNING = "⚠️"
-    EMOJI_INFO = "ℹ️"
-    EMOJI_LOADING = "⏳"
-    EMOJI_BACK = "◀️"
-    EMOJI_FORWARD = "▶️"
-    EMOJI_HOME = "🏠"
-    EMOJI_NUMBERS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
+    """Covenant visual system — muted steel, bronze accent, no decorative noise."""
+    COLOR_PRIMARY = discord.Color.from_rgb(122, 104, 78)   # Bronze
+    COLOR_NEUTRAL = discord.Color.from_rgb(58, 66, 74)     # Slate
+    COLOR_SUCCESS = discord.Color.from_rgb(90, 128, 102)   # Sage
+    COLOR_ERROR = discord.Color.from_rgb(150, 72, 72)      # Crimson
+    COLOR_INFO = discord.Color.from_rgb(88, 108, 124)      # Steel
+    COLOR_WARNING = discord.Color.from_rgb(168, 132, 72)   # Amber
+
+    FOOTER = "Covenant"
+    AUTHOR = "Covenant"
 
 
 class MainMenuView(ui.View):
@@ -623,17 +617,16 @@ class LogEventButton(ui.Button):
         super().__init__(
             label="Log Event",
             style=discord.ButtonStyle.primary,
-            emoji="📋",
             custom_id="log_event"
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         await interaction.response.defer()
         view = EventTypeSelectView(interaction)
         embed = create_styled_embed(
-            "📋 Log Event",
-            "Select the type of event you want to log:",
-            UIStyle.COLOR_PRIMARY
+            "Log Event",
+            "Choose an event type.",
+            UIStyle.COLOR_NEUTRAL
         )
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
@@ -643,17 +636,16 @@ class ReportDuelButton(ui.Button):
         super().__init__(
             label="Report Duel",
             style=discord.ButtonStyle.primary,
-            emoji="⚔️",
             custom_id="report_duel"
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         await interaction.response.defer()
         view = DuelReportView(interaction)
         embed = create_styled_embed(
-            "⚔️ Report Duel Result",
-            "Select the winner and loser from the dropdowns below:",
-            UIStyle.COLOR_PRIMARY
+            "Report Duel",
+            "Select winner and loser, then submit.",
+            UIStyle.COLOR_NEUTRAL
         )
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
@@ -661,19 +653,18 @@ class ReportDuelButton(ui.Button):
 class ChallengeButton(ui.Button):
     def __init__(self):
         super().__init__(
-            label="Challenge Player",
-            style=discord.ButtonStyle.success,
-            emoji="⚔️",
+            label="Challenge",
+            style=discord.ButtonStyle.secondary,
             custom_id="challenge"
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         await interaction.response.defer()
         view = ChallengeSelectView(interaction)
         embed = create_styled_embed(
-            "⚔️ Challenge a Player",
-            "Select the player you want to challenge from the dropdown below:",
-            UIStyle.COLOR_PRIMARY
+            "Challenge",
+            "Select an opponent.",
+            UIStyle.COLOR_NEUTRAL
         )
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
@@ -681,64 +672,60 @@ class ChallengeButton(ui.Button):
 class ProgressButton(ui.Button):
     def __init__(self):
         super().__init__(
-            label="View Progress",
-            style=discord.ButtonStyle.success,
-            emoji="📊",
+            label="Progress",
+            style=discord.ButtonStyle.secondary,
             custom_id="progress"
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        
+
         stats = await get_user_stats(interaction.user.id)
         embed = create_progress_embed(interaction.user, stats)
-        
-        # Check if user is eligible for promotion
+
         if isinstance(interaction.user, discord.Member):
             await check_promotion_eligible(interaction.user, stats, interaction.guild)
-        
+
         await interaction.followup.send(embed=embed, ephemeral=True)
 
 
 class QuizButton(ui.Button):
     def __init__(self):
         super().__init__(
-            label="Start Quiz",
-            style=discord.ButtonStyle.success,
-            emoji="📝",
+            label="Quiz",
+            style=discord.ButtonStyle.secondary,
             custom_id="quiz"
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         if not isinstance(interaction.user, discord.Member):
             await interaction.response.send_message(
                 embed=create_styled_embed(
-                    "Error",
-                    "This command must be used in a server.",
+                    "Unavailable",
+                    "Use this command in a server.",
                     UIStyle.COLOR_ERROR
                 ),
                 ephemeral=True
             )
             return
-        
-        # Check if user has Minor I role
+
         if not any(r.id == RANK_ROLE_IDS["minor_i"] for r in interaction.user.roles):
             await interaction.response.send_message(
                 embed=create_styled_embed(
-                    "Permission Denied",
-                    "Only Minor I members may start this quiz.",
+                    "Restricted",
+                    "Quiz is available to Minor I only.",
                     UIStyle.COLOR_ERROR
                 ),
                 ephemeral=True
             )
             return
-        
+
         await interaction.response.defer(ephemeral=True)
         await start_quiz_flow(interaction.user, interaction.guild)
         await interaction.followup.send(
             embed=create_styled_embed(
                 "Quiz Started",
-                "Check your DMs! The quiz has been sent to you.",
+                "Continue in your DMs.",
                 UIStyle.COLOR_SUCCESS
             ),
             ephemeral=True
@@ -750,10 +737,9 @@ class HelpButton(ui.Button):
         super().__init__(
             label="Help",
             style=discord.ButtonStyle.secondary,
-            emoji="❓",
             custom_id="help"
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         embed = create_help_embed()
         await interaction.response.send_message(embed=embed, ephemeral=True)
@@ -761,79 +747,77 @@ class HelpButton(ui.Button):
 
 class EventTypeSelectView(ui.View):
     """Interactive event type selection with buttons"""
-    
+
     def __init__(self, interaction: discord.Interaction):
         super().__init__(timeout=180)
         self.interaction = interaction
         self.selected_type = None
-        
+
         event_types = [
-            ("Raid", "⚔️", discord.ButtonStyle.danger),
-            ("Defense", "🛡️", discord.ButtonStyle.primary),
-            ("Scrim", "🎯", discord.ButtonStyle.primary),
-            ("Training", "🏋️", discord.ButtonStyle.success),
-            ("Gamenight", "🎮", discord.ButtonStyle.secondary),
-            ("Recruitment", "📢", discord.ButtonStyle.secondary),
-            ("Other", "📝", discord.ButtonStyle.secondary),
+            "Raid",
+            "Defense",
+            "Scrim",
+            "Training",
+            "Gamenight",
+            "Recruitment",
+            "Other",
         ]
-        
-        for name, emoji, style in event_types:
-            button = ui.Button(label=name, emoji=emoji, style=style)
+
+        for name in event_types:
+            button = ui.Button(label=name, style=discord.ButtonStyle.secondary)
             button.callback = self.create_callback(name.lower())
             self.add_item(button)
-    
+
     def create_callback(self, event_type: str):
         async def callback(interaction: discord.Interaction):
             self.selected_type = event_type
             await interaction.response.defer()
             await self.proceed_to_cohost(interaction)
         return callback
-    
+
     async def proceed_to_cohost(self, interaction: discord.Interaction):
         view = CoHostSelectView(self.interaction, self.selected_type)
         embed = create_styled_embed(
-            "👥 Select Co-Host",
-            f"Event Type: **{self.selected_type.capitalize()}**\n\n"
-            "Click below to select a co-host, or choose 'No Co-Host':",
-            UIStyle.COLOR_PRIMARY
+            "Co-Host",
+            f"**{self.selected_type.capitalize()}**\n\nSelect a co-host, or continue without one.",
+            UIStyle.COLOR_NEUTRAL
         )
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
-    
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return interaction.user.id == self.interaction.user.id
 
 
 class CoHostSelectView(ui.View):
     """Select co-host with user select menu"""
-    
+
     def __init__(self, interaction: discord.Interaction, event_type: str):
         super().__init__(timeout=180)
         self.interaction = interaction
         self.event_type = event_type
         self.cohost = None
-        
+
         self.add_item(CoHostSelect())
-        
+
         no_cohost_btn = ui.Button(label="No Co-Host", style=discord.ButtonStyle.secondary)
         no_cohost_btn.callback = self.no_cohost_callback
         self.add_item(no_cohost_btn)
-    
+
     async def no_cohost_callback(self, interaction: discord.Interaction):
         await interaction.response.defer()
         await self.proceed_to_attendees(interaction)
-    
+
     async def proceed_to_attendees(self, interaction: discord.Interaction):
         view = AttendeeSelectView(self.interaction, self.event_type, self.cohost)
-        cohost_text = f"@{self.cohost.display_name}" if self.cohost else "None"
+        cohost_text = self.cohost.display_name if self.cohost else "None"
         embed = create_styled_embed(
-            "👥 Select Attendees",
-            f"Event Type: **{self.event_type.capitalize()}**\n"
-            f"Co-Host: **{cohost_text}**\n\n"
-            "Select all attendees from the dropdown, then click 'Finish':",
-            UIStyle.COLOR_PRIMARY
+            "Attendees",
+            f"**{self.event_type.capitalize()}** · Co-host: **{cohost_text}**\n\n"
+            "Select attendees, then finish.",
+            UIStyle.COLOR_NEUTRAL
         )
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
-    
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return interaction.user.id == self.interaction.user.id
 
@@ -841,11 +825,11 @@ class CoHostSelectView(ui.View):
 class CoHostSelect(ui.UserSelect):
     def __init__(self):
         super().__init__(
-            placeholder="Select co-host...",
+            placeholder="Co-host…",
             min_values=1,
             max_values=1
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         view: CoHostSelectView = self.view
         view.cohost = self.values[0]
@@ -855,63 +839,60 @@ class CoHostSelect(ui.UserSelect):
 
 class AttendeeSelectView(ui.View):
     """Select multiple attendees"""
-    
+
     def __init__(self, interaction: discord.Interaction, event_type: str, cohost: Optional[discord.Member]):
         super().__init__(timeout=300)
         self.interaction = interaction
         self.event_type = event_type
         self.cohost = cohost
         self.attendees = []
-        
+
         self.add_item(AttendeeSelect())
-        
-        finish_btn = ui.Button(label="Finish & Log Event", style=discord.ButtonStyle.success, emoji="✅")
+
+        finish_btn = ui.Button(label="Log Event", style=discord.ButtonStyle.primary)
         finish_btn.callback = self.finish_callback
         self.add_item(finish_btn)
-    
+
     async def finish_callback(self, interaction: discord.Interaction):
         await interaction.response.defer()
-        
+
         if not self.attendees:
             await interaction.followup.send(
                 embed=create_styled_embed(
-                    "No Attendees",
-                    "Please select at least one attendee before finishing.",
+                    "Incomplete",
+                    "Select at least one attendee.",
                     UIStyle.COLOR_WARNING
                 ),
                 ephemeral=True
             )
             return
-        
-        # Log the event
+
         attendee_ids = [a.id for a in self.attendees]
         attendee_ids.append(interaction.user.id)  # Host
         if self.cohost:
             attendee_ids.append(self.cohost.id)
-        
+
         event_id = await log_event(
             self.event_type,
             interaction.user.id,
             self.cohost.id if self.cohost else None,
             attendee_ids
         )
-        
-        cohost_text = f"Co-Host: {self.cohost.mention}" if self.cohost else "No Co-Host"
+
+        cohost_text = f"Co-host {self.cohost.mention}" if self.cohost else "No co-host"
         attendee_list = ", ".join([a.mention for a in self.attendees[:10]])
         if len(self.attendees) > 10:
-            attendee_list += f" and {len(self.attendees) - 10} more"
-        
+            attendee_list += f" +{len(self.attendees) - 10} more"
+
         embed = create_styled_embed(
-            "✅ Event Logged Successfully",
-            f"**Event ID:** {event_id}\n"
-            f"**Type:** {self.event_type.capitalize()}\n"
-            f"**Host:** {interaction.user.mention}\n"
-            f"**{cohost_text}**\n"
-            f"**Attendees ({len(self.attendees)}):** {attendee_list}",
+            "Event Logged",
+            f"**#{event_id}** · {self.event_type.capitalize()}\n"
+            f"Host {interaction.user.mention} · {cohost_text}\n"
+            f"Attendees ({len(self.attendees)}): {attendee_list}",
             UIStyle.COLOR_SUCCESS
         )
         await interaction.followup.send(embed=embed)
-    
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return interaction.user.id == self.interaction.user.id
 
@@ -919,30 +900,28 @@ class AttendeeSelectView(ui.View):
 class AttendeeSelect(ui.UserSelect):
     def __init__(self):
         super().__init__(
-            placeholder="Select attendees (you can select multiple times)...",
+            placeholder="Attendees…",
             min_values=1,
             max_values=25
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         view: AttendeeSelectView = self.view
-        
-        # Add new attendees
+
         for user in self.values:
             if user not in view.attendees:
                 view.attendees.append(user)
-        
+
         attendee_names = ", ".join([a.display_name for a in view.attendees[:20]])
         if len(view.attendees) > 20:
-            attendee_names += f" and {len(view.attendees) - 20} more"
-        
+            attendee_names += f" +{len(view.attendees) - 20} more"
+
         await interaction.response.send_message(
             embed=create_styled_embed(
-                "Attendees Updated",
-                f"**Total selected:** {len(view.attendees)}\n"
-                f"**Members:** {attendee_names}\n\n"
-                "Select more or click 'Finish & Log Event' when done.",
-                UIStyle.COLOR_SUCCESS
+                "Attendees",
+                f"**{len(view.attendees)}** selected\n{attendee_names}\n\n"
+                "Add more, or log the event.",
+                UIStyle.COLOR_INFO
             ),
             ephemeral=True
         )
@@ -961,16 +940,15 @@ class SupervisorSelectView(ui.View):
         
         self.add_item(SupervisorSelect())
         
-        no_supervisor_btn = ui.Button(label="No Supervisor (Optional)", style=discord.ButtonStyle.secondary)
+        no_supervisor_btn = ui.Button(label="No Supervisor", style=discord.ButtonStyle.secondary)
         no_supervisor_btn.callback = self.no_supervisor_callback
         self.add_item(no_supervisor_btn)
-    
+
     async def no_supervisor_callback(self, interaction: discord.Interaction):
         await interaction.response.defer()
         await self.proceed_with_challenge(interaction)
-    
+
     async def proceed_with_challenge(self, interaction: discord.Interaction):
-        # Send challenge to the channel
         def response_check(m: discord.Message):
             return (
                 m.author.id == self.opponent.id
@@ -978,28 +956,24 @@ class SupervisorSelectView(ui.View):
                 and m.content.lower() in ("yes", "no", "y", "n", "accept", "decline")
             )
 
-        supervisor_text = f"\n**Supervising Officer:** {self.supervisor.mention}" if self.supervisor else ""
-        
+        supervisor_text = f"\nSupervisor: {self.supervisor.mention}" if self.supervisor else ""
+
         challenge_embed = create_styled_embed(
-            "⚔️ Duel Challenge!",
-            f"{self.opponent.mention}, you have been challenged to a duel by {self.challenger.mention}!{supervisor_text}\n\n"
-            "**Respond with:**\n"
-            "• `yes` or `accept` to accept the challenge\n"
-            "• `no` or `decline` to decline\n\n"
-            f"⏱️ You have 60 seconds to respond...",
+            "Duel Challenge",
+            f"{self.opponent.mention} — challenged by {self.challenger.mention}.{supervisor_text}\n\n"
+            "Reply `accept` or `decline` within 60 seconds.",
             UIStyle.COLOR_WARNING
         )
         challenge_embed.set_thumbnail(url=self.challenger.display_avatar.url if self.challenger.display_avatar else None)
-        
+
         await self.channel.send(embed=challenge_embed)
 
         try:
             reply = await bot.wait_for("message", check=response_check, timeout=60)
         except asyncio.TimeoutError:
             timeout_embed = create_styled_embed(
-                "⏱️ Challenge Expired",
-                f"{self.opponent.mention} did not respond in time.\n\n"
-                f"The duel challenge has been cancelled.",
+                "Challenge Expired",
+                f"{self.opponent.mention} did not respond. Challenge cancelled.",
                 UIStyle.COLOR_ERROR
             )
             await self.channel.send(embed=timeout_embed)
@@ -1008,56 +982,47 @@ class SupervisorSelectView(ui.View):
         answer = reply.content.lower()
         if answer in ("no", "n", "decline"):
             declined_embed = create_styled_embed(
-                "❌ Challenge Declined",
-                f"{self.opponent.mention} has declined the duel challenge.",
+                "Challenge Declined",
+                f"{self.opponent.mention} declined.",
                 UIStyle.COLOR_ERROR
             )
             await self.channel.send(embed=declined_embed)
             return
 
-        # Accepted
         accepted_embed = create_styled_embed(
-            "✅ Challenge Accepted!",
-            f"{self.opponent.mention} has accepted the duel!\n\n"
-            "📨 Both players and the supervising officer will receive a DM with the duel link.",
+            "Challenge Accepted",
+            f"{self.opponent.mention} accepted. Match details sent via DM.",
             UIStyle.COLOR_SUCCESS
         )
         await self.channel.send(embed=accepted_embed)
 
-        # Send DM to participants and supervisor
         recipients = [self.challenger, self.opponent]
         if self.supervisor:
             recipients.append(self.supervisor)
-        
+
         for user in recipients:
             try:
                 dm = await user.create_dm()
-                
+
                 if user == self.supervisor:
-                    # Special message for supervisor
                     dm_embed = create_styled_embed(
-                        "👁️ Duel Supervision Request",
-                        f"You have been selected to supervise a duel!\n\n"
-                        f"**Challenger:** {self.challenger.mention}\n"
-                        f"**Challenged:** {self.opponent.mention}\n\n"
-                        f"**Duel Link:** {self.duel_link}\n\n"
-                        "Please join to observe and ensure fair play. 🛡️",
+                        "Duel Supervision",
+                        f"**{self.challenger.mention}** vs **{self.opponent.mention}**\n\n"
+                        f"{self.duel_link}",
                         UIStyle.COLOR_INFO
                     )
                 else:
-                    # Message for participants
-                    supervisor_info = f"\n**Supervising Officer:** {self.supervisor.mention}" if self.supervisor else ""
+                    supervisor_info = f"\nSupervisor: {self.supervisor.mention}" if self.supervisor else ""
                     dm_embed = create_styled_embed(
-                        "⚔️ Duel Information",
-                        f"**Match:** {self.challenger.mention} vs {self.opponent.mention}{supervisor_info}\n\n"
-                        f"**Duel Link:** {self.duel_link}\n\n"
-                        "Good luck! May the best player win! 🎮",
+                        "Duel",
+                        f"**{self.challenger.mention}** vs **{self.opponent.mention}**{supervisor_info}\n\n"
+                        f"{self.duel_link}",
                         UIStyle.COLOR_PRIMARY
                     )
-                
+
                 dm_embed.add_field(
-                    name="📋 After the Duel",
-                    value="An officer will use the menu to report the results.",
+                    name="Afterward",
+                    value="An officer will report the result from the menu.",
                     inline=False
                 )
                 await dm.send(embed=dm_embed)
@@ -1068,80 +1033,76 @@ class SupervisorSelectView(ui.View):
 class SupervisorSelect(ui.UserSelect):
     def __init__(self):
         super().__init__(
-            placeholder="Select supervising officer (optional)...",
+            placeholder="Supervisor (optional)…",
             min_values=1,
             max_values=1
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         view: SupervisorSelectView = self.view
         view.supervisor = self.values[0]
-        
+
         await interaction.response.send_message(
             embed=create_styled_embed(
-                "Supervisor Selected",
-                f"Supervising Officer: {view.supervisor.mention}\n\n"
-                "Proceeding with challenge...",
-                UIStyle.COLOR_SUCCESS
+                "Supervisor Set",
+                f"{view.supervisor.mention} — sending challenge.",
+                UIStyle.COLOR_INFO
             ),
             ephemeral=True
         )
-        
+
         await view.proceed_with_challenge(interaction)
 
 
-class DuelLinkModal(ui.Modal, title="Enter Duel Link"):
+class DuelLinkModal(ui.Modal, title="Duel Link"):
     """Modal for entering custom Roblox private server link"""
-    
+
     duel_link = ui.TextInput(
-        label="Roblox Private Server Link",
+        label="Private server link",
         placeholder="https://www.roblox.com/games/...",
         required=True,
         style=discord.TextStyle.short,
         max_length=500
     )
-    
+
     def __init__(self, opponent: discord.Member, challenger: discord.User, channel: discord.TextChannel):
         super().__init__()
         self.opponent = opponent
         self.challenger = challenger
         self.channel = channel
-    
+
     async def on_submit(self, interaction: discord.Interaction):
         duel_link = self.duel_link.value.strip()
-        
-        # Validate it's a URL
+
         if not (duel_link.startswith("http://") or duel_link.startswith("https://")):
             await interaction.response.send_message(
                 embed=create_styled_embed(
                     "Invalid Link",
-                    "Please provide a valid URL starting with http:// or https://",
+                    "Provide a valid URL (http:// or https://).",
                     UIStyle.COLOR_ERROR
                 ),
                 ephemeral=True
             )
             return
-        
-        # Now ask for supervising officer
+
         await interaction.response.defer()
         view = SupervisorSelectView(self.opponent, self.challenger, self.channel, duel_link)
         embed = create_styled_embed(
-            "👁️ Select Supervising Officer",
-            "Select an officer to supervise this duel, or click 'No Supervisor' to continue without one.\n\n"
-            "The supervising officer will receive the duel link and can observe the match.",
-            UIStyle.COLOR_INFO
+            "Supervisor",
+            "Select an officer to supervise, or continue without one.",
+            UIStyle.COLOR_NEUTRAL
         )
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
 
 class ChallengeSelectView(ui.View):
     """Select opponent for challenge"""
-    
+
     def __init__(self, interaction: discord.Interaction):
         super().__init__(timeout=180)
         self.interaction = interaction
         self.add_item(OpponentSelect())
-    
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return interaction.user.id == self.interaction.user.id
 
@@ -1149,20 +1110,20 @@ class ChallengeSelectView(ui.View):
 class OpponentSelect(ui.UserSelect):
     def __init__(self):
         super().__init__(
-            placeholder="Select opponent to challenge...",
+            placeholder="Opponent…",
             min_values=1,
             max_values=1
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         opponent = self.values[0]
         challenger = interaction.user
-        
+
         if opponent.bot:
             await interaction.response.send_message(
                 embed=create_styled_embed(
                     "Invalid Target",
-                    "You cannot challenge a bot!",
+                    "You cannot challenge a bot.",
                     UIStyle.COLOR_ERROR
                 ),
                 ephemeral=True
@@ -1173,105 +1134,101 @@ class OpponentSelect(ui.UserSelect):
             await interaction.response.send_message(
                 embed=create_styled_embed(
                     "Invalid Target",
-                    "You cannot challenge yourself!",
+                    "You cannot challenge yourself.",
                     UIStyle.COLOR_ERROR
                 ),
                 ephemeral=True
             )
             return
-        
-        # Open modal for duel link input
+
         modal = DuelLinkModal(opponent, challenger, interaction.channel)
         await interaction.response.send_modal(modal)
 
 
 class DuelReportView(ui.View):
     """Report duel results with winner/loser selection"""
-    
+
     def __init__(self, interaction: discord.Interaction):
         super().__init__(timeout=180)
         self.interaction = interaction
         self.winner = None
         self.loser = None
-        
+
         self.add_item(WinnerSelect())
         self.add_item(LoserSelect())
-        
-        submit_btn = ui.Button(label="Submit Result", style=discord.ButtonStyle.success, emoji="✅")
+
+        submit_btn = ui.Button(label="Submit", style=discord.ButtonStyle.primary)
         submit_btn.callback = self.submit_callback
         self.add_item(submit_btn)
-    
+
     async def submit_callback(self, interaction: discord.Interaction):
         if not self.winner or not self.loser:
             await interaction.response.send_message(
                 embed=create_styled_embed(
-                    "Missing Information",
-                    "Please select both winner and loser before submitting.",
+                    "Incomplete",
+                    "Select both winner and loser.",
                     UIStyle.COLOR_WARNING
                 ),
                 ephemeral=True
             )
             return
-        
+
         if self.winner.id == self.loser.id:
             await interaction.response.send_message(
                 embed=create_styled_embed(
                     "Invalid Result",
-                    "Winner and loser cannot be the same person!",
+                    "Winner and loser must be different people.",
                     UIStyle.COLOR_ERROR
                 ),
                 ephemeral=True
             )
             return
-        
+
         await interaction.response.defer()
-        
+
         await log_duel_result(self.winner.id, self.loser.id)
-        
+
         result_embed = create_styled_embed(
-            "✅ Duel Result Recorded",
-            f"**Winner:** {self.winner.mention} 🏆\n"
-            f"**Loser:** {self.loser.mention}\n\n"
-            f"Recorded by: {interaction.user.mention}",
+            "Duel Recorded",
+            f"**Winner** {self.winner.mention}\n"
+            f"**Loser** {self.loser.mention}\n"
+            f"Recorded by {interaction.user.mention}",
             UIStyle.COLOR_SUCCESS
         )
         result_embed.set_thumbnail(url=self.winner.display_avatar.url if self.winner.display_avatar else None)
-        
+
         await interaction.channel.send(embed=result_embed)
-        
-        # Notify participants
+
         for user, is_winner in [(self.winner, True), (self.loser, False)]:
             try:
                 dm = await user.create_dm()
                 if is_winner:
                     dm_embed = create_styled_embed(
-                        "🏆 Duel Victory!",
-                        f"Congratulations! Your duel victory has been recorded.\n\n"
-                        f"**Opponent:** {self.loser.mention}\n"
-                        f"**Recorded by:** {interaction.user.mention}",
+                        "Duel Won",
+                        f"Victory recorded against {self.loser.mention}.\n"
+                        f"Logged by {interaction.user.mention}.",
                         UIStyle.COLOR_SUCCESS
                     )
                 else:
                     dm_embed = create_styled_embed(
-                        "⚔️ Duel Result",
-                        f"Your duel result has been recorded.\n\n"
-                        f"**Opponent:** {self.winner.mention}\n"
-                        f"**Recorded by:** {interaction.user.mention}",
+                        "Duel Result",
+                        f"Result recorded against {self.winner.mention}.\n"
+                        f"Logged by {interaction.user.mention}.",
                         UIStyle.COLOR_INFO
                     )
                 await dm.send(embed=dm_embed)
             except Exception:
                 pass
-        
+
         await interaction.followup.send(
             embed=create_styled_embed(
-                "✅ Complete",
-                "Duel result has been recorded and participants have been notified!",
+                "Recorded",
+                "Result saved. Participants notified.",
                 UIStyle.COLOR_SUCCESS
             ),
             ephemeral=True
         )
-    
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return interaction.user.id == self.interaction.user.id
 
@@ -1279,21 +1236,20 @@ class DuelReportView(ui.View):
 class WinnerSelect(ui.UserSelect):
     def __init__(self):
         super().__init__(
-            placeholder="Select winner...",
+            placeholder="Winner…",
             min_values=1,
             max_values=1,
             row=0
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         view: DuelReportView = self.view
         view.winner = self.values[0]
         await interaction.response.send_message(
             embed=create_styled_embed(
-                "Winner Selected",
-                f"Winner: {view.winner.mention}\n\n"
-                "Now select the loser and click 'Submit Result'.",
-                UIStyle.COLOR_SUCCESS
+                "Winner",
+                f"{view.winner.mention} — select the loser, then submit.",
+                UIStyle.COLOR_INFO
             ),
             ephemeral=True
         )
@@ -1302,21 +1258,20 @@ class WinnerSelect(ui.UserSelect):
 class LoserSelect(ui.UserSelect):
     def __init__(self):
         super().__init__(
-            placeholder="Select loser...",
+            placeholder="Loser…",
             min_values=1,
             max_values=1,
             row=1
         )
-    
+
     async def callback(self, interaction: discord.Interaction):
         view: DuelReportView = self.view
         view.loser = self.values[0]
         await interaction.response.send_message(
             embed=create_styled_embed(
-                "Loser Selected",
-                f"Loser: {view.loser.mention}\n\n"
-                "Click 'Submit Result' to record the duel.",
-                UIStyle.COLOR_SUCCESS
+                "Loser",
+                f"{view.loser.mention} — submit when ready.",
+                UIStyle.COLOR_INFO
             ),
             ephemeral=True
         )
@@ -1330,103 +1285,70 @@ def create_styled_embed(title: str, description: str, color: discord.Color) -> d
         color=color,
         timestamp=discord.utils.utcnow()
     )
-    embed.set_footer(text="Covenant Technologies • Halo Group Bot")
+    embed.set_author(name=UIStyle.AUTHOR)
+    embed.set_footer(text=UIStyle.FOOTER)
     return embed
 
 
 def create_main_menu_embed(member: discord.Member, is_officer: bool) -> discord.Embed:
     """Create the main menu embed"""
+    lines = []
+    if is_officer:
+        lines.append("**Officer** — Log Event · Report Duel")
+    lines.append("**Member** — Challenge · Progress · Quiz")
+    lines.append("**Help** — Commands and usage")
+
     embed = discord.Embed(
-        title="🎮 Halo Group Management System",
-        description=f"Welcome, {member.mention}!\n\nSelect an option below to get started:",
-        color=UIStyle.COLOR_PRIMARY,
+        title="Command Menu",
+        description=f"{member.mention}\n\n" + "\n".join(lines),
+        color=UIStyle.COLOR_NEUTRAL,
         timestamp=discord.utils.utcnow()
     )
-    
-    # Add fields for available actions
-    if is_officer:
-        embed.add_field(
-            name="📋 Officer Actions",
-            value="• Log Event\n• Report Duel Results",
-            inline=False
-        )
-    
-    embed.add_field(
-        name="⚔️ Player Actions",
-        value="• Challenge Player\n• View Progress\n• Start Quiz (Minor I only)",
-        inline=False
-    )
-    
-    embed.add_field(
-        name="❓ Need Help?",
-        value="Click the Help button for detailed command information.",
-        inline=False
-    )
-    
-    embed.set_footer(text="Covenant Technologies • Halo Group Bot")
+    embed.set_author(name=UIStyle.AUTHOR)
+    embed.set_footer(text=UIStyle.FOOTER)
     embed.set_thumbnail(url=member.display_avatar.url if member.display_avatar else None)
-    
     return embed
 
 
 def create_help_embed() -> discord.Embed:
     """Create comprehensive help embed"""
     embed = discord.Embed(
-        title="❓ Help & Commands",
-        description="Here's everything you can do with this bot:",
-        color=UIStyle.COLOR_INFO,
+        title="Commands",
+        description="Primary actions live in the menu. Direct commands below.",
+        color=UIStyle.COLOR_NEUTRAL,
         timestamp=discord.utils.utcnow()
     )
-    
+    embed.set_author(name=UIStyle.AUTHOR)
+
     embed.add_field(
-        name="🏠 Main Menu - `!menu`",
-        value="Opens the interactive menu system where you can access all features:\n"
-              "• Log Events (Officers)\n"
-              "• Report Duels (Officers)\n"
-              "• Challenge Players\n"
-              "• View Progress\n"
-              "• Start Quiz (Minor I)\n\n"
-              "**All major features are accessed through the menu!**",
+        name="`!menu`",
+        value="Open the interactive menu — events, duels, challenges, progress, quiz.",
         inline=False
     )
-    
     embed.add_field(
-        name="📊 View Progress - `!progress` or `!stats`",
-        value="Check your stats, including events attended, duels won, and quiz status.\n"
-              "Shows progress bars for rank requirements.\n"
-              "Usage: `!progress [@member]`",
+        name="`!progress` · `!stats`",
+        value="View rank progress and stats. Optional: `!progress @member`",
         inline=False
     )
-    
     embed.add_field(
-        name="❓ Help - `!help`",
-        value="Shows this help message with all available commands.",
+        name="`!help`",
+        value="Show this reference.",
         inline=False
     )
-    
-    embed.add_field(
-        name="💡 Quick Start",
-        value="New to the bot? Just type `!menu` to get started!\n"
-              "The interactive menu guides you through all features.",
-        inline=False
-    )
-    
-    embed.set_footer(text="Covenant Technologies • Halo Group Bot")
-    
+    embed.set_footer(text=UIStyle.FOOTER)
     return embed
 
 
 def create_progress_embed(member: discord.Member, stats: Dict[str, int]) -> discord.Embed:
-    """Create enhanced progress embed with rank-specific requirements"""
+    """Create progress embed with rank-specific requirements"""
     total_att = stats["total_attended"]
     warfare_att = stats["warfare_attended"]
     training_att = stats["training_attended"]
     duels_won = stats["duels_won"]
     quiz_passed = bool(stats["quiz_passed"])
 
-    # Get user's current rank and requirements
     rank_info = get_user_rank(member)
-    
+
     if rank_info:
         role_id, rank_data = rank_info
         current_rank = rank_data["current_rank"]
@@ -1434,11 +1356,10 @@ def create_progress_embed(member: discord.Member, stats: Dict[str, int]) -> disc
         requirements = rank_data["requirements"]
         note = rank_data.get("note", "")
     else:
-        # Default fallback if no rank role found
         current_rank = "Unranked"
         next_rank = "Minor III"
         requirements = {"events": 0, "warfare": 0, "training": 0, "duels": 0, "quiz": False}
-        note = "Join us to start your journey!"
+        note = "No rank role assigned."
 
     req_events = requirements.get("events", 0)
     req_warfare = requirements.get("warfare", 0)
@@ -1446,122 +1367,107 @@ def create_progress_embed(member: discord.Member, stats: Dict[str, int]) -> disc
     req_duels = requirements.get("duels", 0)
     req_quiz = requirements.get("quiz", False)
 
-    # Build description
     if next_rank:
-        description = f"**Current Rank:** {current_rank}\n**Next Rank:** {next_rank}\n"
+        description = f"**{current_rank}** → **{next_rank}**"
         if note:
-            description += f"*{note}*\n"
-        description += "\nYour progress towards the next rank:"
+            description += f"\n{note}"
     else:
-        description = f"**Current Rank:** {current_rank}\n{note}"
+        description = f"**{current_rank}**"
+        if note:
+            description += f"\n{note}"
 
     embed = discord.Embed(
-        title=f"📊 Progress Report: {member.display_name}",
+        title=member.display_name,
         description=description,
-        color=UIStyle.COLOR_PRIMARY,
+        color=UIStyle.COLOR_NEUTRAL,
         timestamp=discord.utils.utcnow()
     )
-    
+    embed.set_author(name=UIStyle.AUTHOR)
     embed.set_thumbnail(url=member.display_avatar.url if member.display_avatar else None)
 
-    # Calculate completion percentage (only if there's a next rank)
     if next_rank:
         total_items = 0
         total_progress = 0
-        
+
         if req_events > 0:
             total_items += 1
             if total_att >= req_events:
                 total_progress += 1
-        
+
         if req_warfare > 0:
             total_items += 1
             if warfare_att >= req_warfare:
                 total_progress += 1
-        
+
         if req_training > 0:
             total_items += 1
             if training_att >= req_training:
                 total_progress += 1
-        
+
         if req_duels > 0:
             total_items += 1
             if duels_won >= req_duels:
                 total_progress += 1
-        
+
         if req_quiz:
             total_items += 1
             if quiz_passed:
                 total_progress += 1
-        
+
         if total_items > 0:
             completion = int((total_progress / total_items) * 100)
-            
             embed.add_field(
-                name="🎯 Overall Completion",
-                value=f"**{completion}%** ({total_progress}/{total_items} requirements met)\n"
-                      f"{make_progress_bar(total_progress, total_items, 15)}",
+                name="Completion",
+                value=f"`{make_progress_bar(total_progress, total_items, 14)}`  **{completion}%**  ·  {total_progress}/{total_items}",
                 inline=False
             )
 
-        # Events Attended (only show if required)
         if req_events > 0:
-            status = "✅" if total_att >= req_events else "⏳"
             embed.add_field(
-                name=f"{status} Events Attended",
-                value=f"**{total_att}/{req_events}** events\n{make_progress_bar(total_att, req_events, 12)}",
+                name=f"{status_mark(total_att >= req_events)} Events",
+                value=f"`{make_progress_bar(total_att, req_events, 10)}`  {total_att}/{req_events}",
                 inline=True
             )
 
-        # Warfare Events (only show if required)
         if req_warfare > 0:
-            status = "✅" if warfare_att >= req_warfare else "⏳"
             embed.add_field(
-                name=f"{status} Warfare Events",
-                value=f"**{warfare_att}/{req_warfare}** raids/defenses/scrims\n{make_progress_bar(warfare_att, req_warfare, 12)}",
+                name=f"{status_mark(warfare_att >= req_warfare)} Warfare",
+                value=f"`{make_progress_bar(warfare_att, req_warfare, 10)}`  {warfare_att}/{req_warfare}",
                 inline=True
             )
 
-        # Training Events (only show if required)
         if req_training > 0:
-            status = "✅" if training_att >= req_training else "⏳"
             embed.add_field(
-                name=f"{status} Training Events",
-                value=f"**{training_att}/{req_training}** trainings\n{make_progress_bar(training_att, req_training, 12)}",
+                name=f"{status_mark(training_att >= req_training)} Training",
+                value=f"`{make_progress_bar(training_att, req_training, 10)}`  {training_att}/{req_training}",
                 inline=True
             )
 
-        # Duels Won (only show if required)
         if req_duels > 0:
-            status = "✅" if duels_won >= req_duels else "⏳"
             embed.add_field(
-                name=f"{status} Duels Won",
-                value=f"**{duels_won}/{req_duels}** duels\n{make_progress_bar(duels_won, req_duels, 12)}",
+                name=f"{status_mark(duels_won >= req_duels)} Duels",
+                value=f"`{make_progress_bar(duels_won, req_duels, 10)}`  {duels_won}/{req_duels}",
                 inline=True
             )
 
-        # Quiz Status (only show if required)
         if req_quiz:
-            status = "✅" if quiz_passed else "⏳"
+            quiz_value = "Passed" if quiz_passed else "Not completed"
             embed.add_field(
-                name=f"{status} Quiz Status",
-                value="✅ **Passed**" if quiz_passed else "❌ **Not Completed**",
+                name=f"{status_mark(quiz_passed)} Quiz",
+                value=quiz_value,
                 inline=True
             )
 
-    # Always show overall stats
     embed.add_field(
-        name="📈 Overall Statistics",
-        value=f"**Total Events:** {total_att}\n"
-              f"**Warfare Events:** {warfare_att}\n"
-              f"**Training Events:** {training_att}\n"
-              f"**Duels Won:** {duels_won}\n"
-              f"**Events Hosted:** {stats['total_hosted']}",
+        name="Record",
+        value=(
+            f"Events `{total_att}`  ·  Warfare `{warfare_att}`  ·  Training `{training_att}`\n"
+            f"Duels won `{duels_won}`  ·  Hosted `{stats['total_hosted']}`"
+        ),
         inline=False
     )
 
-    embed.set_footer(text="Covenant Technologies • Keep up the great work!")
-    
+    embed.set_footer(text=UIStyle.FOOTER)
     return embed
 
 
@@ -1571,20 +1477,20 @@ class QuizConfirmView(discord.ui.View):
         super().__init__(timeout=120)
         self.user_id = user_id
         self.confirmed = None
-    
-    @discord.ui.button(label="✅ Confirm Answer", style=discord.ButtonStyle.success)
+
+    @discord.ui.button(label="Confirm", style=discord.ButtonStyle.primary)
     async def confirm_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This is not your quiz!", ephemeral=True)
+            await interaction.response.send_message("This quiz belongs to someone else.", ephemeral=True)
             return
         self.confirmed = True
         self.stop()
         await interaction.response.defer()
-    
-    @discord.ui.button(label="↩️ Re-answer", style=discord.ButtonStyle.secondary)
+
+    @discord.ui.button(label="Rewrite", style=discord.ButtonStyle.secondary)
     async def reanswer_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This is not your quiz!", ephemeral=True)
+            await interaction.response.send_message("This quiz belongs to someone else.", ephemeral=True)
             return
         self.confirmed = False
         self.stop()
@@ -1592,26 +1498,21 @@ class QuizConfirmView(discord.ui.View):
 
 
 async def start_quiz_flow(user: discord.Member, guild: discord.Guild):
-    """Enhanced quiz flow with button-based confirmation"""
+    """Quiz flow with button-based confirmation"""
     try:
         dm = await user.create_dm()
     except Exception:
         return
-    
-    # Welcome message
+
     welcome_embed = create_styled_embed(
-        "📝 Minor I → Major III Quiz",
-        "Welcome to the rank-up quiz!\n\n"
-        "**Instructions:**\n"
-        "• You will be asked 5 questions\n"
-        "• Type your answer and confirm it with buttons\n"
-        "• You can re-answer before confirming\n"
-        "• Your answers will be reviewed by staff\n\n"
-        "**Ready? Let's begin!**",
-        UIStyle.COLOR_PRIMARY
+        "Rank Quiz",
+        "Minor I → Major III\n\n"
+        f"{len(QUIZ_QUESTIONS)} questions. Type each answer, then confirm or rewrite.\n"
+        "Staff will review your submission.",
+        UIStyle.COLOR_NEUTRAL
     )
     await dm.send(embed=welcome_embed)
-    
+
     answers: List[str] = []
 
     def dm_msg_check(m: discord.Message):
@@ -1622,47 +1523,44 @@ async def start_quiz_flow(user: discord.Member, guild: discord.Guild):
             question_embed = create_styled_embed(
                 f"Question {index}/{len(QUIZ_QUESTIONS)}",
                 question,
-                UIStyle.COLOR_INFO
+                UIStyle.COLOR_NEUTRAL
             )
-            question_embed.set_footer(text=f"Question {index} of {len(QUIZ_QUESTIONS)} • Type your answer below")
-            
+            question_embed.set_footer(text=f"{UIStyle.FOOTER} · Reply below")
+
             try:
                 await dm.send(embed=question_embed)
                 answer_msg = await bot.wait_for("message", check=dm_msg_check, timeout=300)
             except asyncio.TimeoutError:
                 timeout_embed = create_styled_embed(
-                    "⏱️ Quiz Timed Out",
-                    "The quiz has timed out. Please run `!menu` and try again when ready.",
+                    "Quiz Timed Out",
+                    "Session ended. Use `!menu` to restart.",
                     UIStyle.COLOR_ERROR
                 )
                 await dm.send(embed=timeout_embed)
                 return
 
             answer_text = answer_msg.content.strip()
-            
+
             confirm_embed = create_styled_embed(
-                "Confirm Your Answer",
-                f"**Your answer:**\n```{answer_text}```\n\n"
-                "Click **✅ Confirm Answer** to proceed or **↩️ Re-answer** to try again.",
+                "Confirm Answer",
+                f"```{answer_text}```\n\nConfirm to continue, or rewrite.",
                 UIStyle.COLOR_WARNING
             )
-            
+
             view = QuizConfirmView(user.id)
             confirm_msg = await dm.send(embed=confirm_embed, view=view)
-            
+
             await view.wait()
-            
+
             if view.confirmed is None:
-                # Timeout
                 timeout_embed = create_styled_embed(
-                    "⏱️ Quiz Timed Out",
-                    "The quiz has timed out. Please run `!menu` and try again.",
+                    "Quiz Timed Out",
+                    "Session ended. Use `!menu` to restart.",
                     UIStyle.COLOR_ERROR
                 )
                 await dm.send(embed=timeout_embed)
                 return
-            
-            # Disable buttons after interaction
+
             for item in view.children:
                 item.disabled = True
             await confirm_msg.edit(view=view)
@@ -1671,48 +1569,49 @@ async def start_quiz_flow(user: discord.Member, guild: discord.Guild):
                 answers.append(answer_text)
                 if index < len(QUIZ_QUESTIONS):
                     progress_embed = create_styled_embed(
-                        "✅ Answer Confirmed",
-                        f"Moving to question {index + 1}...",
+                        "Saved",
+                        f"Next: question {index + 1}.",
                         UIStyle.COLOR_SUCCESS
                     )
                     await dm.send(embed=progress_embed)
                 break
             else:
                 retry_embed = create_styled_embed(
-                    "↩️ Re-answer",
-                    "Please type your new answer for this question:",
+                    "Rewrite",
+                    "Type your new answer.",
                     UIStyle.COLOR_INFO
                 )
                 await dm.send(embed=retry_embed)
 
-    # Send quiz to review channel
     review_channel = guild.get_channel(QUIZ_REVIEW_CHANNEL_ID)
     if review_channel is None:
         error_embed = create_styled_embed(
             "Configuration Error",
-            "The review channel is not configured. Please contact an administrator.",
+            "Review channel is not configured. Contact an administrator.",
             UIStyle.COLOR_ERROR
         )
         await dm.send(embed=error_embed)
         return
 
     embed = discord.Embed(
-        title=f"📝 Quiz Submission",
-        description=f"**Candidate:** {user.mention} ({user.display_name})\n"
-                   f"**Rank Path:** Minor I ➜ Major III\n"
-                   f"**Submitted:** {discord.utils.format_dt(discord.utils.utcnow(), 'R')}",
-        color=UIStyle.COLOR_PRIMARY,
+        title="Quiz Submission",
+        description=(
+            f"**{user.mention}** · {user.display_name}\n"
+            f"Minor I → Major III · {discord.utils.format_dt(discord.utils.utcnow(), 'R')}"
+        ),
+        color=UIStyle.COLOR_NEUTRAL,
         timestamp=discord.utils.utcnow()
     )
-    
+    embed.set_author(name=UIStyle.AUTHOR)
+
     for i, (q, a) in enumerate(zip(QUIZ_QUESTIONS, answers), start=1):
         embed.add_field(
-            name=f"📌 Question {i}",
-            value=f"*{q}*",
+            name=f"Q{i}",
+            value=q,
             inline=False
         )
         embed.add_field(
-            name="💬 Answer",
+            name="Answer",
             value=f"```{a}```",
             inline=False
         )
@@ -1721,7 +1620,7 @@ async def start_quiz_flow(user: discord.Member, guild: discord.Guild):
     embed.set_thumbnail(url=user.display_avatar.url if user.display_avatar else None)
 
     msg = await review_channel.send(
-        content="@here New quiz submission for review!",
+        content="Quiz submission ready for review.",
         embed=embed
     )
     try:
@@ -1731,10 +1630,8 @@ async def start_quiz_flow(user: discord.Member, guild: discord.Guild):
         pass
 
     completion_embed = create_styled_embed(
-        "🎉 Quiz Complete!",
-        "Your quiz has been submitted for review by staff.\n\n"
-        "You will receive a DM notification once your quiz has been reviewed.\n\n"
-        "Thank you for your patience!",
+        "Submitted",
+        "Your quiz is with staff. You’ll get a DM when it’s reviewed.",
         UIStyle.COLOR_SUCCESS
     )
     await dm.send(embed=completion_embed)
@@ -1759,13 +1656,12 @@ def is_officer(member: discord.Member) -> bool:
 @bot.event
 async def on_ready():
     logger.info(f"Logged in as {bot.user} (ID: {bot.user.id})")
-    logger.info("Bot is ready with enhanced UI system!")
+    logger.info("Covenant bot ready.")
     logger.info("------")
-    
-    # Set bot status
+
     activity = discord.Activity(
         type=discord.ActivityType.watching,
-        name="for !menu | Enhanced UI System"
+        name="!menu"
     )
     await bot.change_presence(activity=activity)
 
@@ -1846,45 +1742,35 @@ async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
     try:
         if passed:
             review_embed = create_styled_embed(
-                "✅ Quiz Approved",
-                f"**Candidate:** <@{target_user_id}>\n"
-                f"**Reviewed by:** {member.mention}\n"
-                f"**Result:** PASSED ✅\n\n"
-                "Congratulations to the candidate!",
+                "Quiz Approved",
+                f"<@{target_user_id}> · reviewed by {member.mention}\n"
+                f"**Result:** Passed",
                 UIStyle.COLOR_SUCCESS
             )
         else:
             review_embed = create_styled_embed(
-                "❌ Quiz Not Approved",
-                f"**Candidate:** <@{target_user_id}>\n"
-                f"**Reviewed by:** {member.mention}\n"
-                f"**Result:** FAILED ❌\n\n"
-                "The candidate may retake the quiz.",
+                "Quiz Denied",
+                f"<@{target_user_id}> · reviewed by {member.mention}\n"
+                f"**Result:** Failed — retake available.",
                 UIStyle.COLOR_ERROR
             )
         await message.reply(embed=review_embed)
     except Exception:
         pass
 
-    # Notify user via DM
     if target_user:
         try:
             dm = await target_user.create_dm()
             if passed:
                 dm_embed = create_styled_embed(
-                    "🎉 Quiz Passed!",
-                    f"Congratulations! Your quiz has been reviewed and **PASSED**!\n\n"
-                    f"**Reviewed by:** {member.mention}\n\n"
-                    "You are one step closer to your next rank! 🚀",
+                    "Quiz Passed",
+                    f"Reviewed by {member.mention}. Your quiz has been approved.",
                     UIStyle.COLOR_SUCCESS
                 )
             else:
                 dm_embed = create_styled_embed(
-                    "Quiz Result",
-                    f"Your quiz has been reviewed and did not pass this time.\n\n"
-                    f"**Reviewed by:** {member.mention}\n\n"
-                    "Don't worry! You can retake the quiz when you're ready. "
-                    "Use `!menu` and select 'Start Quiz' to try again.",
+                    "Quiz Failed",
+                    f"Reviewed by {member.mention}. You may retake via `!menu` → Quiz.",
                     UIStyle.COLOR_WARNING
                 )
             await dm.send(embed=dm_embed)
@@ -1967,20 +1853,19 @@ async def progress_command(
             await ctx.send(embed=embed)
             return
 
-    # Send loading message
-    loading_embed = create_styled_embed(
-        "⏳ Loading Progress...",
-        f"Fetching stats for {member.mention}...",
-        UIStyle.COLOR_INFO
+    loading_msg = await ctx.send(
+        embed=create_styled_embed(
+            "Progress",
+            f"Loading {member.mention}…",
+            UIStyle.COLOR_NEUTRAL
+        )
     )
-    loading_msg = await ctx.send(embed=loading_embed)
-    
+
     stats = await get_user_stats(member.id)
     embed = create_progress_embed(member, stats)
-    
-    # Check if user is eligible for promotion
+
     await check_promotion_eligible(member, stats, ctx.guild)
-    
+
     await loading_msg.edit(embed=embed)
 
 
