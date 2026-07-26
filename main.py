@@ -373,22 +373,24 @@ async def init_db():
 # DATABASE HELPERS
 # =========================
 
-async def ensure_user(discord_id: int):
+async def ensure_user(discord_id: int, conn: Optional[asyncpg.Connection] = None):
     """Ensure a user row exists for this Discord ID."""
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """
-            INSERT INTO users (discord_id)
-            VALUES ($1)
-            ON CONFLICT (discord_id) DO NOTHING;
-            """,
-            discord_id,
-        )
+    query = """
+        INSERT INTO users (discord_id)
+        VALUES ($1)
+        ON CONFLICT (discord_id) DO NOTHING;
+    """
+    if conn is not None:
+        await conn.execute(query, discord_id)
+        return
+
+    async with pool.acquire() as acquired:
+        await acquired.execute(query, discord_id)
 
 
 async def set_quiz_passed(discord_id: int, passed: bool):
-    await ensure_user(discord_id)
     async with pool.acquire() as conn:
+        await ensure_user(discord_id, conn)
         await conn.execute(
             """
             UPDATE users
@@ -423,37 +425,35 @@ async def log_event(
     attendee_ids: List[int],
 ) -> int:
     """Create an event and event_attendance rows. Returns event_id."""
-    # Deduplicate attendees
     unique_attendees = list(dict.fromkeys(attendee_ids))
 
     async with pool.acquire() as conn:
-        # Ensure host/cohost/users exist
-        await ensure_user(host_id)
-        if cohost_id:
-            await ensure_user(cohost_id)
-        for uid in unique_attendees:
-            await ensure_user(uid)
+        async with conn.transaction():
+            # Must use the same connection — nested pool.acquire deadlocks
+            await ensure_user(host_id, conn)
+            if cohost_id:
+                await ensure_user(cohost_id, conn)
+            for uid in unique_attendees:
+                await ensure_user(uid, conn)
 
-        row = await conn.fetchrow(
-            """
-            INSERT INTO events (event_type, host_discord_id, cohost_discord_id)
-            VALUES ($1, $2, $3)
-            RETURNING id;
-            """,
-            event_type,
-            host_id,
-            cohost_id,
-        )
-        event_id = row["id"]
+            row = await conn.fetchrow(
+                """
+                INSERT INTO events (event_type, host_discord_id, cohost_discord_id)
+                VALUES ($1, $2, $3)
+                RETURNING id;
+                """,
+                event_type,
+                host_id,
+                cohost_id,
+            )
+            event_id = row["id"]
 
-        for uid in unique_attendees:
-            await conn.execute(
+            await conn.executemany(
                 """
                 INSERT INTO event_attendance (event_id, user_discord_id)
                 VALUES ($1, $2);
                 """,
-                event_id,
-                uid,
+                [(event_id, uid) for uid in unique_attendees],
             )
 
     return event_id
@@ -461,16 +461,17 @@ async def log_event(
 
 async def log_duel_result(winner_id: int, loser_id: int):
     async with pool.acquire() as conn:
-        await ensure_user(winner_id)
-        await ensure_user(loser_id)
-        await conn.execute(
-            """
-            INSERT INTO duels (winner_discord_id, loser_discord_id)
-            VALUES ($1, $2);
-            """,
-            winner_id,
-            loser_id,
-        )
+        async with conn.transaction():
+            await ensure_user(winner_id, conn)
+            await ensure_user(loser_id, conn)
+            await conn.execute(
+                """
+                INSERT INTO duels (winner_discord_id, loser_discord_id)
+                VALUES ($1, $2);
+                """,
+                winner_id,
+                loser_id,
+            )
 
 
 async def get_user_stats(discord_id: int) -> Dict[str, int]:
@@ -871,7 +872,7 @@ class AttendeeSelectView(ui.View):
     
     async def finish_callback(self, interaction: discord.Interaction):
         await interaction.response.defer()
-        
+
         if not self.attendees:
             await interaction.followup.send(
                 embed=create_styled_embed(
@@ -882,25 +883,36 @@ class AttendeeSelectView(ui.View):
                 ephemeral=True
             )
             return
-        
-        # Log the event
+
         attendee_ids = [a.id for a in self.attendees]
         attendee_ids.append(interaction.user.id)  # Host
         if self.cohost:
             attendee_ids.append(self.cohost.id)
-        
-        event_id = await log_event(
-            self.event_type,
-            interaction.user.id,
-            self.cohost.id if self.cohost else None,
-            attendee_ids
-        )
-        
+
+        try:
+            event_id = await log_event(
+                self.event_type,
+                interaction.user.id,
+                self.cohost.id if self.cohost else None,
+                attendee_ids
+            )
+        except Exception as e:
+            logger.exception("Failed to log event")
+            await interaction.followup.send(
+                embed=create_styled_embed(
+                    "Event Log Failed",
+                    f"Could not save the event to the database.\n`{type(e).__name__}: {e}`",
+                    UIStyle.COLOR_ERROR
+                ),
+                ephemeral=True
+            )
+            return
+
         cohost_text = f"Co-Host: {self.cohost.mention}" if self.cohost else "No Co-Host"
         attendee_list = ", ".join([a.mention for a in self.attendees[:10]])
         if len(self.attendees) > 10:
             attendee_list += f" and {len(self.attendees) - 10} more"
-        
+
         embed = create_styled_embed(
             "✅ Event Logged Successfully",
             f"**Event ID:** {event_id}\n"
