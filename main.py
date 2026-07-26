@@ -1765,7 +1765,7 @@ async def on_ready():
     # Set bot status
     activity = discord.Activity(
         type=discord.ActivityType.watching,
-        name="for !menu | Enhanced UI System"
+        name="!menu"
     )
     await bot.change_presence(activity=activity)
 
