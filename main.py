@@ -64,7 +64,7 @@ RANK_REQUIREMENTS = {
         "current_rank": "Minor III",
         "next_rank": "Minor II",
         "requirements": {
-            "events": 5,
+            "events": 2,
             "warfare": 0,
             "training": 0,
             "duels": 0,
@@ -75,7 +75,7 @@ RANK_REQUIREMENTS = {
         "current_rank": "Minor II",
         "next_rank": "Minor I",
         "requirements": {
-            "events": 7,
+            "events": 4,
             "warfare": 0,
             "training": 0,
             "duels": 0,
@@ -86,7 +86,7 @@ RANK_REQUIREMENTS = {
         "current_rank": "Minor I",
         "next_rank": "Major III",
         "requirements": {
-            "events": 8,
+            "events": 5,
             "warfare": 0,
             "training": 0,
             "duels": 0,
@@ -98,8 +98,8 @@ RANK_REQUIREMENTS = {
         "next_rank": "Major II",
         "requirements": {
             "events": 0,
-            "warfare": 3,
-            "training": 3,
+            "warfare": 2,
+            "training": 2,
             "duels": 0,
             "quiz": False
         }
@@ -109,7 +109,7 @@ RANK_REQUIREMENTS = {
         "next_rank": "Major I",
         "requirements": {
             "events": 0,
-            "warfare": 5,
+            "warfare": 3,
             "training": 3,
             "duels": 0,
             "quiz": False
@@ -1403,10 +1403,10 @@ def create_help_embed() -> discord.Embed:
     )
     
     embed.add_field(
-        name="📊 View Progress - `!progress` or `!stats`",
+        name="📊 View Progress - `!progress`, `!stats`, or `!profile`",
         value="Check your stats, including events attended, duels won, and quiz status.\n"
               "Shows progress bars for rank requirements.\n"
-              "Usage: `!progress [@member]`",
+              "Usage: `!profile [@member]`",
         inline=False
     )
     
@@ -1945,6 +1945,13 @@ async def stats_command(ctx: commands.Context, member: Optional[discord.Member] 
     await progress_command(ctx, member)
 
 
+@bot.command(name="profile")
+async def profile_command(ctx: commands.Context, member: Optional[discord.Member] = None):
+    """
+    !profile [@member]
+    Alias for !progress - shows a member's stats and rank progress.
+    """
+    await progress_command(ctx, member)
 
 
 
