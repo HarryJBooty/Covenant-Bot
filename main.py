@@ -98,8 +98,8 @@ RANK_REQUIREMENTS = {
         "next_rank": "Major II",
         "requirements": {
             "events": 0,
-            "warfare": 2,
-            "training": 2,
+            "warfare": 4,
+            "training": 3,
             "duels": 0,
             "quiz": False
         }
@@ -109,8 +109,8 @@ RANK_REQUIREMENTS = {
         "next_rank": "Major I",
         "requirements": {
             "events": 0,
-            "warfare": 3,
-            "training": 3,
+            "warfare": 5,
+            "training": 4,
             "duels": 0,
             "quiz": False
         }
@@ -120,8 +120,8 @@ RANK_REQUIREMENTS = {
         "next_rank": "Ultra III",
         "requirements": {
             "events": 0,
-            "warfare": 3,
-            "training": 2,
+            "warfare": 6,
+            "training": 5,
             "duels": 1,
             "quiz": False
         }
@@ -131,9 +131,9 @@ RANK_REQUIREMENTS = {
         "next_rank": "Ultra II",
         "requirements": {
             "events": 0,
-            "warfare": 4,
-            "training": 2,
-            "duels": 1,
+            "warfare": 7,
+            "training": 5,
+            "duels": 3,
             "quiz": False
         },
         "note": "Officer Applications Open"
@@ -143,9 +143,9 @@ RANK_REQUIREMENTS = {
         "next_rank": "Ultra I",
         "requirements": {
             "events": 0,
-            "warfare": 3,
-            "training": 2,
-            "duels": 3,
+            "warfare": 9,
+            "training": 7,
+            "duels": 5,
             "quiz": False
         }
     },
@@ -154,9 +154,9 @@ RANK_REQUIREMENTS = {
         "next_rank": "Champion",
         "requirements": {
             "events": 0,
-            "warfare": 2,
-            "training": 2,
-            "duels": 5,
+            "warfare": 10,
+            "training": 9,
+            "duels": 8,
             "quiz": False
         }
     },
