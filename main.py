@@ -1724,7 +1724,7 @@ def create_progress_embed(member: discord.Member, stats: Dict[str, int]) -> disc
 class QuizConfirmView(discord.ui.View):
     """View for confirming quiz answers"""
     def __init__(self, user_id: int):
-        super().__init__(timeout=120)
+        super().__init__(timeout=600)  # 10 minutes to confirm / re-answer
         self.user_id = user_id
         self.confirmed = None
     
@@ -1784,7 +1784,7 @@ async def start_quiz_flow(user: discord.Member, guild: discord.Guild):
             
             try:
                 await dm.send(embed=question_embed)
-                answer_msg = await bot.wait_for("message", check=dm_msg_check, timeout=300)
+                answer_msg = await bot.wait_for("message", check=dm_msg_check, timeout=900)  # 15 minutes per answer
             except asyncio.TimeoutError:
                 timeout_embed = create_styled_embed(
                     "⏱️ Quiz Timed Out",
