@@ -168,100 +168,194 @@ RANK_REQUIREMENTS = {
     }
 }
 
+# Lowest → highest (used to pick a member's effective rank if they hold multiple)
+RANK_HIERARCHY = [
+    RANK_ROLE_IDS["minor_iii"],
+    RANK_ROLE_IDS["minor_ii"],
+    RANK_ROLE_IDS["minor_i"],
+    RANK_ROLE_IDS["major_iii"],
+    RANK_ROLE_IDS["major_ii"],
+    RANK_ROLE_IDS["major_i"],
+    RANK_ROLE_IDS["ultra_iii"],
+    RANK_ROLE_IDS["ultra_ii"],
+    RANK_ROLE_IDS["ultra_i"],
+    RANK_ROLE_IDS["champion"],
+]
+
+# Near promo = at least this fraction of requirement categories met, but not all
+NEAR_PROMO_THRESHOLD = 0.5
+
+
 # Helper to get user's current rank
 def get_user_rank(member: discord.Member) -> Optional[Tuple[int, Dict]]:
     """Returns (role_id, rank_info) for the user's highest rank role, or None"""
+    best: Optional[Tuple[int, Dict]] = None
+    best_idx = -1
     for role in member.roles:
-        if role.id in RANK_REQUIREMENTS:
-            return (role.id, RANK_REQUIREMENTS[role.id])
-    return None
+        if role.id not in RANK_REQUIREMENTS:
+            continue
+        try:
+            idx = RANK_HIERARCHY.index(role.id)
+        except ValueError:
+            continue
+        if idx > best_idx:
+            best_idx = idx
+            best = (role.id, RANK_REQUIREMENTS[role.id])
+    return best
 
 
-async def check_promotion_eligible(member: discord.Member, stats: Dict[str, int], guild: discord.Guild):
-    """Check if user meets requirements for next rank and send notification to HiCom"""
-    rank_info = get_user_rank(member)
-    if not rank_info:
-        return
-    
-    role_id, rank_data = rank_info
-    next_rank = rank_data.get("next_rank")
-    
-    # No promotion if at max rank
-    if not next_rank:
-        return
-    
-    requirements = rank_data["requirements"]
-    current_rank = rank_data["current_rank"]
-    
-    # Check if all requirements are met
+def evaluate_promotion(
+    stats: Dict[str, int],
+    requirements: Dict,
+) -> Tuple[bool, int, int, List[str]]:
+    """
+    Evaluate progress against requirements.
+    Returns (eligible, met_count, total_count, detail_lines).
+    """
     total_att = stats["total_attended"]
     warfare_att = stats["warfare_attended"]
     training_att = stats["training_attended"]
     duels_won = stats["duels_won"]
     quiz_passed = bool(stats["quiz_passed"])
-    
+
     req_events = requirements.get("events", 0)
     req_warfare = requirements.get("warfare", 0)
     req_training = requirements.get("training", 0)
     req_duels = requirements.get("duels", 0)
     req_quiz = requirements.get("quiz", False)
-    
-    # Check each requirement
-    if req_events > 0 and total_att < req_events:
-        return
-    if req_warfare > 0 and warfare_att < req_warfare:
-        return
-    if req_training > 0 and training_att < req_training:
-        return
-    if req_duels > 0 and duels_won < req_duels:
-        return
-    if req_quiz and not quiz_passed:
-        return
-    
-    # All requirements met! Send promotion notification
+
+    met = 0
+    total = 0
+    details: List[str] = []
+
+    if req_events > 0:
+        total += 1
+        done = total_att >= req_events
+        if done:
+            met += 1
+        details.append(f"{'✅' if done else '⏳'} Events: {total_att}/{req_events}")
+
+    if req_warfare > 0:
+        total += 1
+        done = warfare_att >= req_warfare
+        if done:
+            met += 1
+        details.append(f"{'✅' if done else '⏳'} Warfare: {warfare_att}/{req_warfare}")
+
+    if req_training > 0:
+        total += 1
+        done = training_att >= req_training
+        if done:
+            met += 1
+        details.append(f"{'✅' if done else '⏳'} Training: {training_att}/{req_training}")
+
+    if req_duels > 0:
+        total += 1
+        done = duels_won >= req_duels
+        if done:
+            met += 1
+        details.append(f"{'✅' if done else '⏳'} Duels: {duels_won}/{req_duels}")
+
+    if req_quiz:
+        total += 1
+        done = quiz_passed
+        if done:
+            met += 1
+        details.append(f"{'✅' if done else '⏳'} Quiz: {'Passed' if done else 'Not completed'}")
+
+    eligible = total > 0 and met == total
+    return eligible, met, total, details
+
+
+def is_near_promotion(met: int, total: int, eligible: bool) -> bool:
+    """True if member has meaningful progress but is not fully promotion-ready."""
+    if eligible or total <= 0:
+        return False
+    return (met / total) >= NEAR_PROMO_THRESHOLD
+
+
+async def check_promotion_eligible(
+    member: discord.Member,
+    stats: Dict[str, int],
+    guild: discord.Guild,
+    *,
+    force: bool = False,
+) -> bool:
+    """
+    Check if user meets requirements for next rank and send notification to HiCom.
+    Returns True if a notification was sent.
+    Dedupes by next_rank unless force=True.
+    """
+    rank_info = get_user_rank(member)
+    if not rank_info:
+        return False
+
+    _, rank_data = rank_info
+    next_rank = rank_data.get("next_rank")
+    if not next_rank:
+        return False
+
+    requirements = rank_data["requirements"]
+    current_rank = rank_data["current_rank"]
+
+    eligible, _, _, details = evaluate_promotion(stats, requirements)
+    if not eligible:
+        return False
+
+    if not force:
+        already = await get_promotion_notified_for(member.id)
+        if already == next_rank:
+            return False
+
     promotion_channel = guild.get_channel(PROMOTION_CHANNEL_ID)
-    if promotion_channel:
-        hicom_role = guild.get_role(HIGH_COMMAND_ROLE_ID)
-        ping_text = hicom_role.mention if hicom_role else "@High Command"
-        
-        promotion_embed = create_styled_embed(
-            "🎉 Promotion Ready!",
-            f"{ping_text}\n\n"
-            f"**Member:** {member.mention} ({member.display_name})\n"
-            f"**Current Rank:** {current_rank}\n"
-            f"**Ready for:** {next_rank}\n\n"
-            f"**Requirements Met:**",
-            UIStyle.COLOR_SUCCESS
-        )
-        
-        # Show what they completed
-        requirements_text = []
-        if req_events > 0:
-            requirements_text.append(f"✅ Events: {total_att}/{req_events}")
-        if req_warfare > 0:
-            requirements_text.append(f"✅ Warfare: {warfare_att}/{req_warfare}")
-        if req_training > 0:
-            requirements_text.append(f"✅ Training: {training_att}/{req_training}")
-        if req_duels > 0:
-            requirements_text.append(f"✅ Duels: {duels_won}/{req_duels}")
-        if req_quiz:
-            requirements_text.append(f"✅ Quiz: Passed")
-        
-        promotion_embed.add_field(
-            name="Completed Requirements",
-            value="\n".join(requirements_text),
-            inline=False
-        )
-        
-        promotion_embed.set_thumbnail(url=member.display_avatar.url if member.display_avatar else None)
-        
-        try:
-            await promotion_channel.send(
-                content=ping_text,
-                embed=promotion_embed
-            )
-        except Exception as e:
-            logger.error(f"Failed to send promotion notification: {e}")
+    if not promotion_channel or not isinstance(promotion_channel, discord.TextChannel):
+        return False
+
+    hicom_role = guild.get_role(HIGH_COMMAND_ROLE_ID)
+    ping_text = hicom_role.mention if hicom_role else "@High Command"
+
+    promotion_embed = create_styled_embed(
+        "🎉 Promotion Ready!",
+        f"{ping_text}\n\n"
+        f"**Member:** {member.mention} ({member.display_name})\n"
+        f"**Current Rank:** {current_rank}\n"
+        f"**Ready for:** {next_rank}\n\n"
+        f"**Requirements Met:**",
+        UIStyle.COLOR_SUCCESS
+    )
+    promotion_embed.add_field(
+        name="Completed Requirements",
+        value="\n".join(details) if details else "All requirements met",
+        inline=False
+    )
+    promotion_embed.set_thumbnail(
+        url=member.display_avatar.url if member.display_avatar else None
+    )
+
+    try:
+        await promotion_channel.send(content=ping_text, embed=promotion_embed)
+        await set_promotion_notified_for(member.id, next_rank)
+        return True
+    except Exception as e:
+        logger.error(f"Failed to send promotion notification: {e}")
+        return False
+
+
+async def check_members_for_promotion(guild: discord.Guild, member_ids: List[int]):
+    """Auto-check promotion eligibility for a set of Discord user IDs."""
+    seen = set()
+    for mid in member_ids:
+        if mid in seen:
+            continue
+        seen.add(mid)
+        member = guild.get_member(mid)
+        if member is None:
+            try:
+                member = await guild.fetch_member(mid)
+            except Exception:
+                continue
+        stats = await get_user_stats(mid)
+        await check_promotion_eligible(member, stats, guild)
 
 # Events that count as warfare (for hosted/attended warfare stats)
 WARFARE_EVENT_TYPES = {"raid", "defense", "scrim"}
@@ -325,8 +419,16 @@ async def init_db():
                 id SERIAL PRIMARY KEY,
                 discord_id BIGINT UNIQUE NOT NULL,
                 roblox_user_id BIGINT,
-                quiz_passed BOOLEAN DEFAULT FALSE
+                quiz_passed BOOLEAN DEFAULT FALSE,
+                promotion_notified_for TEXT
             );
+            """
+        )
+        # Existing DBs may predate this column
+        await conn.execute(
+            """
+            ALTER TABLE users
+            ADD COLUMN IF NOT EXISTS promotion_notified_for TEXT;
             """
         )
 
@@ -416,6 +518,34 @@ async def get_quiz_passed(discord_id: int) -> bool:
     if not row:
         return False
     return bool(row["quiz_passed"])
+
+
+async def get_promotion_notified_for(discord_id: int) -> Optional[str]:
+    async with pool.acquire() as conn:
+        await ensure_user(discord_id, conn)
+        value = await conn.fetchval(
+            """
+            SELECT promotion_notified_for
+            FROM users
+            WHERE discord_id = $1;
+            """,
+            discord_id,
+        )
+    return value
+
+
+async def set_promotion_notified_for(discord_id: int, next_rank: Optional[str]):
+    async with pool.acquire() as conn:
+        await ensure_user(discord_id, conn)
+        await conn.execute(
+            """
+            UPDATE users
+            SET promotion_notified_for = $1
+            WHERE discord_id = $2;
+            """,
+            next_rank,
+            discord_id,
+        )
 
 
 async def log_event(
@@ -908,6 +1038,10 @@ class AttendeeSelectView(ui.View):
             )
             return
 
+        # Auto-notify HiCom if anyone just hit their promo requirements
+        if interaction.guild:
+            await check_members_for_promotion(interaction.guild, attendee_ids)
+
         cohost_text = f"Co-Host: {self.cohost.mention}" if self.cohost else "No Co-Host"
         attendee_list = ", ".join([a.mention for a in self.attendees[:10]])
         if len(self.attendees) > 10:
@@ -1239,6 +1373,9 @@ class DuelReportView(ui.View):
         await interaction.response.defer()
         
         await log_duel_result(self.winner.id, self.loser.id)
+
+        if interaction.guild:
+            await check_members_for_promotion(interaction.guild, [self.winner.id])
         
         result_embed = create_styled_embed(
             "✅ Duel Result Recorded",
@@ -1407,6 +1544,13 @@ def create_help_embed() -> discord.Embed:
         value="Check your stats, including events attended, duels won, and quiz status.\n"
               "Shows progress bars for rank requirements.\n"
               "Usage: `!profile [@member]`",
+        inline=False
+    )
+
+    embed.add_field(
+        name="🔎 Promo Tools (HiCom/Officers)",
+        value="`!scanpromos` — scan everyone ready for promotion and post to HiCom logs.\n"
+              "`!nearpromos` — find members near promotion and post their progress to HiCom logs.",
         inline=False
     )
     
@@ -1764,6 +1908,72 @@ def is_officer(member: discord.Member) -> bool:
     return has_any_role(member, OFFICER_ROLE_IDS)
 
 
+def is_hicom_staff(member: discord.Member) -> bool:
+    """Officers, quiz reviewers, or High Command may run promo scan commands."""
+    if member.id == member.guild.owner_id:
+        return True
+    if is_officer(member):
+        return True
+    if has_any_role(member, QUIZ_REVIEWER_ROLE_IDS):
+        return True
+    return any(r.id == HIGH_COMMAND_ROLE_ID for r in member.roles)
+
+
+async def iter_ranked_members(guild: discord.Guild):
+    """Yield guild members who hold at least one configured rank role."""
+    rank_ids = set(RANK_REQUIREMENTS.keys())
+    if not guild.chunked:
+        try:
+            await guild.chunk()
+        except Exception:
+            pass
+
+    for member in guild.members:
+        if member.bot:
+            continue
+        if any(role.id in rank_ids for role in member.roles):
+            yield member
+
+
+async def collect_promotion_candidates(
+    guild: discord.Guild,
+    *,
+    near_only: bool = False,
+) -> List[Tuple[discord.Member, Dict[str, int], Dict, int, int]]:
+    """
+    Scan ranked members.
+    Returns list of (member, stats, rank_data, met, total).
+    If near_only: members near promo (not fully eligible).
+    Else: members fully eligible for promotion.
+    """
+    results: List[Tuple[discord.Member, Dict[str, int], Dict, int, int]] = []
+
+    async for member in iter_ranked_members(guild):
+        rank_info = get_user_rank(member)
+        if not rank_info:
+            continue
+        _, rank_data = rank_info
+        if not rank_data.get("next_rank"):
+            continue
+
+        stats = await get_user_stats(member.id)
+        eligible, met, total, _ = evaluate_promotion(stats, rank_data["requirements"])
+        if total <= 0:
+            continue
+
+        if near_only:
+            if is_near_promotion(met, total, eligible):
+                results.append((member, stats, rank_data, met, total))
+        elif eligible:
+            results.append((member, stats, rank_data, met, total))
+
+    # Highest completion first, then display name
+    results.sort(
+        key=lambda item: (-(item[3] / item[4] if item[4] else 0), item[0].display_name.lower())
+    )
+    return results
+
+
 # =========================
 # BOT EVENTS
 # =========================
@@ -1853,7 +2063,11 @@ async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
     await set_quiz_passed(target_user_id, passed)
 
     target_user = guild.get_member(target_user_id)
-    status_str = "PASSED" if passed else "FAILED"
+    if target_user is None:
+        try:
+            target_user = await guild.fetch_member(target_user_id)
+        except Exception:
+            target_user = None
 
     try:
         if passed:
@@ -1877,6 +2091,11 @@ async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
         await message.reply(embed=review_embed)
     except Exception:
         pass
+
+    # Auto-notify HiCom if quiz was the last requirement
+    if passed and target_user:
+        stats = await get_user_stats(target_user_id)
+        await check_promotion_eligible(target_user, stats, guild)
 
     # Notify user via DM
     if target_user:
@@ -1971,8 +2190,7 @@ async def progress_command(
 ):
     """
     !progress [@member]
-    Shows attendance / duel / quiz stats with enhanced UI and progress bars
-    against DEFAULT_REQUIREMENTS.
+    Shows attendance / duel / quiz stats with enhanced UI and progress bars.
     """
     if member is None:
         if isinstance(ctx.author, discord.Member):
@@ -1997,10 +2215,203 @@ async def progress_command(
     stats = await get_user_stats(member.id)
     embed = create_progress_embed(member, stats)
     
-    # Check if user is eligible for promotion
-    await check_promotion_eligible(member, stats, ctx.guild)
+    # Check if user is eligible for promotion (deduped — won't re-ping HiCom)
+    if ctx.guild:
+        await check_promotion_eligible(member, stats, ctx.guild)
     
     await loading_msg.edit(embed=embed)
+
+
+@bot.command(name="scanpromos")
+async def scanpromos_command(ctx: commands.Context):
+    """
+    !scanpromos
+    Scan all ranked members and post everyone ready for promotion to HiCom logs.
+    """
+    if not isinstance(ctx.author, discord.Member) or ctx.guild is None:
+        await ctx.send("This command must be used in a server.")
+        return
+
+    if not is_hicom_staff(ctx.author):
+        await ctx.send(
+            embed=create_styled_embed(
+                "Permission Denied",
+                "Only High Command / officers can run this command.",
+                UIStyle.COLOR_ERROR,
+            )
+        )
+        return
+
+    promotion_channel = ctx.guild.get_channel(PROMOTION_CHANNEL_ID)
+    if not promotion_channel or not isinstance(promotion_channel, discord.TextChannel):
+        await ctx.send(
+            embed=create_styled_embed(
+                "Channel Missing",
+                "Promotion / HiCom log channel is not configured correctly.",
+                UIStyle.COLOR_ERROR,
+            )
+        )
+        return
+
+    loading = await ctx.send(
+        embed=create_styled_embed(
+            "🔎 Scanning Promotions...",
+            "Checking all ranked members for promotion readiness.",
+            UIStyle.COLOR_INFO,
+        )
+    )
+
+    ready = await collect_promotion_candidates(ctx.guild, near_only=False)
+    hicom_role = ctx.guild.get_role(HIGH_COMMAND_ROLE_ID)
+    ping_text = hicom_role.mention if hicom_role else "@High Command"
+
+    if not ready:
+        summary = create_styled_embed(
+            "🔎 Promotion Scan Complete",
+            f"Scanned by {ctx.author.mention}\n\nNo members are currently ready for promotion.",
+            UIStyle.COLOR_INFO,
+        )
+        await promotion_channel.send(embed=summary)
+        await loading.edit(
+            embed=create_styled_embed(
+                "Scan Complete",
+                f"No promotion-ready members found. Summary posted in {promotion_channel.mention}.",
+                UIStyle.COLOR_INFO,
+            )
+        )
+        return
+
+    lines = []
+    for member, _stats, rank_data, met, total in ready:
+        lines.append(
+            f"• {member.mention} — **{rank_data['current_rank']} → {rank_data['next_rank']}** "
+            f"({met}/{total})"
+        )
+
+    chunk_size = 20
+    for i in range(0, len(lines), chunk_size):
+        chunk = lines[i:i + chunk_size]
+        title = "🎉 Members Ready for Promotion" if i == 0 else "🎉 Members Ready for Promotion (cont.)"
+        description = (
+            f"{ping_text}\n\nScanned by {ctx.author.mention}\n"
+            f"**{len(ready)}** member(s) ready:\n\n" + "\n".join(chunk)
+            if i == 0
+            else "\n".join(chunk)
+        )
+        await promotion_channel.send(
+            content=ping_text if i == 0 else None,
+            embed=create_styled_embed(title, description, UIStyle.COLOR_SUCCESS),
+        )
+
+    # Also fire individual promo notices (skips anyone already notified)
+    notified = 0
+    for member, stats, _rank_data, _met, _total in ready:
+        if await check_promotion_eligible(member, stats, ctx.guild):
+            notified += 1
+            await asyncio.sleep(0.4)
+
+    await loading.edit(
+        embed=create_styled_embed(
+            "Scan Complete",
+            f"Found **{len(ready)}** ready for promotion.\n"
+            f"Posted summary to {promotion_channel.mention}.\n"
+            f"Sent **{notified}** new individual promo notice(s).",
+            UIStyle.COLOR_SUCCESS,
+        )
+    )
+
+
+@bot.command(name="nearpromos")
+async def nearpromos_command(ctx: commands.Context):
+    """
+    !nearpromos
+    Find members near promotion and post each of their progress embeds to HiCom logs.
+    """
+    if not isinstance(ctx.author, discord.Member) or ctx.guild is None:
+        await ctx.send("This command must be used in a server.")
+        return
+
+    if not is_hicom_staff(ctx.author):
+        await ctx.send(
+            embed=create_styled_embed(
+                "Permission Denied",
+                "Only High Command / officers can run this command.",
+                UIStyle.COLOR_ERROR,
+            )
+        )
+        return
+
+    promotion_channel = ctx.guild.get_channel(PROMOTION_CHANNEL_ID)
+    if not promotion_channel or not isinstance(promotion_channel, discord.TextChannel):
+        await ctx.send(
+            embed=create_styled_embed(
+                "Channel Missing",
+                "Promotion / HiCom log channel is not configured correctly.",
+                UIStyle.COLOR_ERROR,
+            )
+        )
+        return
+
+    loading = await ctx.send(
+        embed=create_styled_embed(
+            "🔎 Scanning Near-Promotions...",
+            "Finding members close to their next rank.",
+            UIStyle.COLOR_INFO,
+        )
+    )
+
+    near = await collect_promotion_candidates(ctx.guild, near_only=True)
+    hicom_role = ctx.guild.get_role(HIGH_COMMAND_ROLE_ID)
+    ping_text = hicom_role.mention if hicom_role else "@High Command"
+
+    if not near:
+        summary = create_styled_embed(
+            "🔎 Near-Promotion Scan Complete",
+            f"Scanned by {ctx.author.mention}\n\n"
+            f"No members are currently near promotion "
+            f"(≥{int(NEAR_PROMO_THRESHOLD * 100)}% of requirements, but not complete).",
+            UIStyle.COLOR_INFO,
+        )
+        await promotion_channel.send(embed=summary)
+        await loading.edit(
+            embed=create_styled_embed(
+                "Scan Complete",
+                f"No near-promotion members found. Summary posted in {promotion_channel.mention}.",
+                UIStyle.COLOR_INFO,
+            )
+        )
+        return
+
+    header_lines = [
+        f"• {member.mention} — **{rank_data['current_rank']} → {rank_data['next_rank']}** "
+        f"({met}/{total})"
+        for member, _stats, rank_data, met, total in near
+    ]
+    header = create_styled_embed(
+        "📍 Members Near Promotion",
+        f"{ping_text}\n\nScanned by {ctx.author.mention}\n"
+        f"**{len(near)}** member(s) near promotion "
+        f"(≥{int(NEAR_PROMO_THRESHOLD * 100)}% complete):\n\n"
+        + "\n".join(header_lines[:25])
+        + ("\n…" if len(header_lines) > 25 else "")
+        + "\n\nFull progress reports follow:",
+        UIStyle.COLOR_WARNING,
+    )
+    await promotion_channel.send(content=ping_text, embed=header)
+
+    for member, stats, _rank_data, _met, _total in near:
+        progress_embed = create_progress_embed(member, stats)
+        await promotion_channel.send(embed=progress_embed)
+        await asyncio.sleep(0.5)
+
+    await loading.edit(
+        embed=create_styled_embed(
+            "Scan Complete",
+            f"Found **{len(near)}** near promotion.\n"
+            f"Posted progress reports to {promotion_channel.mention}.",
+            UIStyle.COLOR_SUCCESS,
+        )
+    )
 
 
 # =========================
