@@ -54,19 +54,18 @@ RANK_ROLE_IDS = {
     "major_i": 1129557455244902456,     # Major I
     "ultra_iii": 1149841811884486676,   # Ultra III (Officer apps open)
     "ultra_ii": 1155175565171634297,    # Ultra II
-    "ultra_i": 1155175631286444143,     # Ultra I
-    "champion": 1000000000000000010,    # Champion
+    "ultra_i": 1155175631286444143,     # Ultra I (max rank)
 }
 
 # Define rank progression and requirements
+# Event reqs are ANY event type (raid/defense/scrim/training/etc).
+# Former warfare+training totals were merged into events.
 RANK_REQUIREMENTS = {
     RANK_ROLE_IDS["minor_iii"]: {
         "current_rank": "Minor III",
         "next_rank": "Minor II",
         "requirements": {
             "events": 2,
-            "warfare": 0,
-            "training": 0,
             "duels": 0,
             "quiz": False
         }
@@ -76,8 +75,6 @@ RANK_REQUIREMENTS = {
         "next_rank": "Minor I",
         "requirements": {
             "events": 4,
-            "warfare": 0,
-            "training": 0,
             "duels": 0,
             "quiz": False
         }
@@ -87,8 +84,6 @@ RANK_REQUIREMENTS = {
         "next_rank": "Major III",
         "requirements": {
             "events": 5,
-            "warfare": 0,
-            "training": 0,
             "duels": 0,
             "quiz": True
         }
@@ -97,9 +92,7 @@ RANK_REQUIREMENTS = {
         "current_rank": "Major III",
         "next_rank": "Major II",
         "requirements": {
-            "events": 0,
-            "warfare": 4,
-            "training": 3,
+            "events": 7,   # was 4 warfare + 3 training
             "duels": 0,
             "quiz": False
         }
@@ -108,9 +101,7 @@ RANK_REQUIREMENTS = {
         "current_rank": "Major II",
         "next_rank": "Major I",
         "requirements": {
-            "events": 0,
-            "warfare": 5,
-            "training": 4,
+            "events": 9,   # was 5 warfare + 4 training
             "duels": 0,
             "quiz": False
         }
@@ -119,9 +110,7 @@ RANK_REQUIREMENTS = {
         "current_rank": "Major I",
         "next_rank": "Ultra III",
         "requirements": {
-            "events": 0,
-            "warfare": 6,
-            "training": 5,
+            "events": 11,  # was 6 warfare + 5 training
             "duels": 1,
             "quiz": False
         }
@@ -130,9 +119,7 @@ RANK_REQUIREMENTS = {
         "current_rank": "Ultra III",
         "next_rank": "Ultra II",
         "requirements": {
-            "events": 0,
-            "warfare": 7,
-            "training": 5,
+            "events": 12,  # was 7 warfare + 5 training
             "duels": 3,
             "quiz": False
         },
@@ -142,26 +129,13 @@ RANK_REQUIREMENTS = {
         "current_rank": "Ultra II",
         "next_rank": "Ultra I",
         "requirements": {
-            "events": 0,
-            "warfare": 9,
-            "training": 7,
+            "events": 16,  # was 9 warfare + 7 training
             "duels": 5,
             "quiz": False
         }
     },
     RANK_ROLE_IDS["ultra_i"]: {
         "current_rank": "Ultra I",
-        "next_rank": "Champion",
-        "requirements": {
-            "events": 0,
-            "warfare": 10,
-            "training": 9,
-            "duels": 8,
-            "quiz": False
-        }
-    },
-    RANK_ROLE_IDS["champion"]: {
-        "current_rank": "Champion",
         "next_rank": None,
         "requirements": {},
         "note": "Maximum Rank Achieved!"
@@ -179,10 +153,9 @@ RANK_HIERARCHY = [
     RANK_ROLE_IDS["ultra_iii"],
     RANK_ROLE_IDS["ultra_ii"],
     RANK_ROLE_IDS["ultra_i"],
-    RANK_ROLE_IDS["champion"],
 ]
 
-# Near promo = at least this fraction of requirement categories met, but not all
+# Near promo = at least this fraction of requirement categories / event progress met, but not all
 NEAR_PROMO_THRESHOLD = 0.5
 
 
@@ -211,16 +184,13 @@ def evaluate_promotion(
     """
     Evaluate progress against requirements.
     Returns (eligible, met_count, total_count, detail_lines).
+    Event requirements count any event type.
     """
     total_att = stats["total_attended"]
-    warfare_att = stats["warfare_attended"]
-    training_att = stats["training_attended"]
     duels_won = stats["duels_won"]
     quiz_passed = bool(stats["quiz_passed"])
 
     req_events = requirements.get("events", 0)
-    req_warfare = requirements.get("warfare", 0)
-    req_training = requirements.get("training", 0)
     req_duels = requirements.get("duels", 0)
     req_quiz = requirements.get("quiz", False)
 
@@ -234,20 +204,6 @@ def evaluate_promotion(
         if done:
             met += 1
         details.append(f"{'✅' if done else '⏳'} Events: {total_att}/{req_events}")
-
-    if req_warfare > 0:
-        total += 1
-        done = warfare_att >= req_warfare
-        if done:
-            met += 1
-        details.append(f"{'✅' if done else '⏳'} Warfare: {warfare_att}/{req_warfare}")
-
-    if req_training > 0:
-        total += 1
-        done = training_att >= req_training
-        if done:
-            met += 1
-        details.append(f"{'✅' if done else '⏳'} Training: {training_att}/{req_training}")
 
     if req_duels > 0:
         total += 1
@@ -267,11 +223,28 @@ def evaluate_promotion(
     return eligible, met, total, details
 
 
-def is_near_promotion(met: int, total: int, eligible: bool) -> bool:
+def is_near_promotion(
+    stats: Dict[str, int],
+    requirements: Dict,
+    met: int,
+    total: int,
+    eligible: bool,
+) -> bool:
     """True if member has meaningful progress but is not fully promotion-ready."""
     if eligible or total <= 0:
         return False
-    return (met / total) >= NEAR_PROMO_THRESHOLD
+    if (met / total) >= NEAR_PROMO_THRESHOLD:
+        return True
+
+    req_events = requirements.get("events", 0)
+    if req_events > 0 and stats["total_attended"] >= req_events * NEAR_PROMO_THRESHOLD:
+        return True
+
+    req_duels = requirements.get("duels", 0)
+    if req_duels > 0 and stats["duels_won"] >= req_duels * NEAR_PROMO_THRESHOLD:
+        return True
+
+    return False
 
 
 async def check_promotion_eligible(
@@ -1508,7 +1481,7 @@ def create_main_menu_embed(member: discord.Member, is_officer: bool) -> discord.
     
     embed.add_field(
         name="❓ Need Help?",
-        value="Click the Help button for detailed command information.",
+        value="Use `!help` for the full command list, or click Help below.",
         inline=False
     )
     
@@ -1522,54 +1495,70 @@ def create_help_embed() -> discord.Embed:
     """Create comprehensive help embed"""
     embed = discord.Embed(
         title="❓ Help & Commands",
-        description="Here's everything you can do with this bot:",
+        description="All bot commands (prefix `!` or `?`):",
         color=UIStyle.COLOR_INFO,
         timestamp=discord.utils.utcnow()
     )
-    
+
     embed.add_field(
-        name="🏠 Main Menu - `!menu`",
-        value="Opens the interactive menu system where you can access all features:\n"
-              "• Log Events (Officers)\n"
-              "• Report Duels (Officers)\n"
-              "• Challenge Players\n"
-              "• View Progress\n"
-              "• Start Quiz (Minor I)\n\n"
-              "**All major features are accessed through the menu!**",
+        name="🏠 General",
+        value=(
+            "`!menu` — open the interactive menu\n"
+            "`!help` — show this help message\n"
+            "`!progress` / `!stats` / `!profile` `[@member]` — view rank progress"
+        ),
         inline=False
     )
-    
+
     embed.add_field(
-        name="📊 View Progress - `!progress`, `!stats`, or `!profile`",
-        value="Check your stats, including events attended, duels won, and quiz status.\n"
-              "Shows progress bars for rank requirements.\n"
-              "Usage: `!profile [@member]`",
+        name="⚔️ Player Commands",
+        value=(
+            "`!challenge` — challenge a player to a duel\n"
+            "`!quiz` — start the Minor I → Major III quiz (Minor I only)"
+        ),
+        inline=False
+    )
+
+    embed.add_field(
+        name="📋 Officer Commands",
+        value=(
+            "`!log_event` / `!logevent` — log an event with attendees\n"
+            "`!duel` / `!report_duel` / `!reportduel` — report a duel result"
+        ),
         inline=False
     )
 
     embed.add_field(
         name="🔎 Promo Tools (HiCom/Officers)",
-        value="`!scanpromos` — scan everyone ready for promotion and post to HiCom logs.\n"
-              "`!nearpromos` — find members near promotion and post their progress to HiCom logs.",
+        value=(
+            "`!scanpromos` — list everyone ready for promotion (HiCom logs)\n"
+            "`!nearpromos` — list members near promotion + full progress (HiCom logs)\n"
+            "`!scanall` — full scan: ready + near promotions (HiCom logs)"
+        ),
         inline=False
     )
-    
+
     embed.add_field(
-        name="❓ Help - `!help`",
-        value="Shows this help message with all available commands.",
+        name="💡 Notes",
+        value=(
+            "• Event requirements count **any** event type\n"
+            "• Max rank is **Ultra I**\n"
+            "• Menu buttons still work the same as these commands"
+        ),
         inline=False
     )
-    
-    embed.add_field(
-        name="💡 Quick Start",
-        value="New to the bot? Just type `!menu` to get started!\n"
-              "The interactive menu guides you through all features.",
-        inline=False
-    )
-    
+
     embed.set_footer(text="Covenant Technologies • Halo Group Bot")
-    
     return embed
+
+
+class CommandInteractionProxy:
+    """Minimal stand-in so existing menu Views work from text commands."""
+
+    def __init__(self, ctx: commands.Context):
+        self.user = ctx.author
+        self.guild = ctx.guild
+        self.channel = ctx.channel
 
 
 def create_progress_embed(member: discord.Member, stats: Dict[str, int]) -> discord.Embed:
@@ -1593,12 +1582,10 @@ def create_progress_embed(member: discord.Member, stats: Dict[str, int]) -> disc
         # Default fallback if no rank role found
         current_rank = "Unranked"
         next_rank = "Minor III"
-        requirements = {"events": 0, "warfare": 0, "training": 0, "duels": 0, "quiz": False}
+        requirements = {"events": 0, "duels": 0, "quiz": False}
         note = "Join us to start your journey!"
 
     req_events = requirements.get("events", 0)
-    req_warfare = requirements.get("warfare", 0)
-    req_training = requirements.get("training", 0)
     req_duels = requirements.get("duels", 0)
     req_quiz = requirements.get("quiz", False)
 
@@ -1622,68 +1609,24 @@ def create_progress_embed(member: discord.Member, stats: Dict[str, int]) -> disc
 
     # Calculate completion percentage (only if there's a next rank)
     if next_rank:
-        total_items = 0
-        total_progress = 0
-        
-        if req_events > 0:
-            total_items += 1
-            if total_att >= req_events:
-                total_progress += 1
-        
-        if req_warfare > 0:
-            total_items += 1
-            if warfare_att >= req_warfare:
-                total_progress += 1
-        
-        if req_training > 0:
-            total_items += 1
-            if training_att >= req_training:
-                total_progress += 1
-        
-        if req_duels > 0:
-            total_items += 1
-            if duels_won >= req_duels:
-                total_progress += 1
-        
-        if req_quiz:
-            total_items += 1
-            if quiz_passed:
-                total_progress += 1
-        
+        _eligible, met, total_items, _ = evaluate_promotion(stats, requirements)
+
         if total_items > 0:
-            completion = int((total_progress / total_items) * 100)
+            completion = int((met / total_items) * 100)
             
             embed.add_field(
                 name="🎯 Overall Completion",
-                value=f"**{completion}%** ({total_progress}/{total_items} requirements met)\n"
-                      f"{make_progress_bar(total_progress, total_items, 15)}",
+                value=f"**{completion}%** ({met}/{total_items} requirements met)\n"
+                      f"{make_progress_bar(met, total_items, 15)}",
                 inline=False
             )
 
-        # Events Attended (only show if required)
+        # Events Attended (any event type)
         if req_events > 0:
             status = "✅" if total_att >= req_events else "⏳"
             embed.add_field(
                 name=f"{status} Events Attended",
-                value=f"**{total_att}/{req_events}** events\n{make_progress_bar(total_att, req_events, 12)}",
-                inline=True
-            )
-
-        # Warfare Events (only show if required)
-        if req_warfare > 0:
-            status = "✅" if warfare_att >= req_warfare else "⏳"
-            embed.add_field(
-                name=f"{status} Warfare Events",
-                value=f"**{warfare_att}/{req_warfare}** raids/defenses/scrims\n{make_progress_bar(warfare_att, req_warfare, 12)}",
-                inline=True
-            )
-
-        # Training Events (only show if required)
-        if req_training > 0:
-            status = "✅" if training_att >= req_training else "⏳"
-            embed.add_field(
-                name=f"{status} Training Events",
-                value=f"**{training_att}/{req_training}** trainings\n{make_progress_bar(training_att, req_training, 12)}",
+                value=f"**{total_att}/{req_events}** any events\n{make_progress_bar(total_att, req_events, 12)}",
                 inline=True
             )
 
@@ -1962,7 +1905,7 @@ async def collect_promotion_candidates(
             continue
 
         if near_only:
-            if is_near_promotion(met, total, eligible):
+            if is_near_promotion(stats, rank_data["requirements"], met, total, eligible):
                 results.append((member, stats, rank_data, met, total))
         elif eligible:
             results.append((member, stats, rank_data, met, total))
@@ -2153,6 +2096,114 @@ async def help_command(ctx: commands.Context):
     """
     embed = create_help_embed()
     await ctx.send(embed=embed)
+
+
+@bot.command(name="log_event", aliases=["logevent"])
+async def log_event_command(ctx: commands.Context):
+    """
+    !log_event / !logevent
+    Officer command — open the event logging flow.
+    """
+    if not isinstance(ctx.author, discord.Member) or ctx.guild is None:
+        await ctx.send("This command must be used in a server.")
+        return
+    if not is_officer(ctx.author):
+        await ctx.send(
+            embed=create_styled_embed(
+                "Permission Denied",
+                "Only officers can log events.",
+                UIStyle.COLOR_ERROR,
+            )
+        )
+        return
+
+    proxy = CommandInteractionProxy(ctx)
+    view = EventTypeSelectView(proxy)  # type: ignore[arg-type]
+    embed = create_styled_embed(
+        "📋 Log Event",
+        "Select the type of event you want to log:",
+        UIStyle.COLOR_PRIMARY,
+    )
+    await ctx.send(embed=embed, view=view)
+
+
+@bot.command(name="duel", aliases=["report_duel", "reportduel"])
+async def duel_command(ctx: commands.Context):
+    """
+    !duel / !report_duel / !reportduel
+    Officer command — report a duel winner/loser.
+    """
+    if not isinstance(ctx.author, discord.Member) or ctx.guild is None:
+        await ctx.send("This command must be used in a server.")
+        return
+    if not is_officer(ctx.author):
+        await ctx.send(
+            embed=create_styled_embed(
+                "Permission Denied",
+                "Only officers can report duel results.",
+                UIStyle.COLOR_ERROR,
+            )
+        )
+        return
+
+    proxy = CommandInteractionProxy(ctx)
+    view = DuelReportView(proxy)  # type: ignore[arg-type]
+    embed = create_styled_embed(
+        "⚔️ Report Duel Result",
+        "Select the winner and loser from the dropdowns below:",
+        UIStyle.COLOR_PRIMARY,
+    )
+    await ctx.send(embed=embed, view=view)
+
+
+@bot.command(name="challenge")
+async def challenge_command(ctx: commands.Context):
+    """
+    !challenge
+    Challenge another player to a duel.
+    """
+    if not isinstance(ctx.author, discord.Member) or ctx.guild is None:
+        await ctx.send("This command must be used in a server.")
+        return
+
+    proxy = CommandInteractionProxy(ctx)
+    view = ChallengeSelectView(proxy)  # type: ignore[arg-type]
+    embed = create_styled_embed(
+        "⚔️ Challenge a Player",
+        "Select the player you want to challenge from the dropdown below:",
+        UIStyle.COLOR_PRIMARY,
+    )
+    await ctx.send(embed=embed, view=view)
+
+
+@bot.command(name="quiz")
+async def quiz_command(ctx: commands.Context):
+    """
+    !quiz
+    Start the Minor I → Major III quiz (Minor I only).
+    """
+    if not isinstance(ctx.author, discord.Member) or ctx.guild is None:
+        await ctx.send("This command must be used in a server.")
+        return
+
+    if not any(r.id == RANK_ROLE_IDS["minor_i"] for r in ctx.author.roles):
+        await ctx.send(
+            embed=create_styled_embed(
+                "Permission Denied",
+                "Only Minor I members may start this quiz.",
+                UIStyle.COLOR_ERROR,
+            )
+        )
+        return
+
+    await start_quiz_flow(ctx.author, ctx.guild)
+    await ctx.send(
+        embed=create_styled_embed(
+            "Quiz Started",
+            "Check your DMs! The quiz has been sent to you.",
+            UIStyle.COLOR_SUCCESS,
+        )
+    )
 
 
 @bot.command(name="stats")
@@ -2409,6 +2460,120 @@ async def nearpromos_command(ctx: commands.Context):
             "Scan Complete",
             f"Found **{len(near)}** near promotion.\n"
             f"Posted progress reports to {promotion_channel.mention}.",
+            UIStyle.COLOR_SUCCESS,
+        )
+    )
+
+
+@bot.command(name="scanall")
+async def scanall_command(ctx: commands.Context):
+    """
+    !scanall
+    Full promo scan: everyone ready + everyone near promotion → HiCom logs.
+    """
+    if not isinstance(ctx.author, discord.Member) or ctx.guild is None:
+        await ctx.send("This command must be used in a server.")
+        return
+
+    if not is_hicom_staff(ctx.author):
+        await ctx.send(
+            embed=create_styled_embed(
+                "Permission Denied",
+                "Only High Command / officers can run this command.",
+                UIStyle.COLOR_ERROR,
+            )
+        )
+        return
+
+    promotion_channel = ctx.guild.get_channel(PROMOTION_CHANNEL_ID)
+    if not promotion_channel or not isinstance(promotion_channel, discord.TextChannel):
+        await ctx.send(
+            embed=create_styled_embed(
+                "Channel Missing",
+                "Promotion / HiCom log channel is not configured correctly.",
+                UIStyle.COLOR_ERROR,
+            )
+        )
+        return
+
+    loading = await ctx.send(
+        embed=create_styled_embed(
+            "🔎 Full Promotion Scan...",
+            "Checking all ranked members (ready + near).",
+            UIStyle.COLOR_INFO,
+        )
+    )
+
+    ready = await collect_promotion_candidates(ctx.guild, near_only=False)
+    near = await collect_promotion_candidates(ctx.guild, near_only=True)
+    hicom_role = ctx.guild.get_role(HIGH_COMMAND_ROLE_ID)
+    ping_text = hicom_role.mention if hicom_role else "@High Command"
+
+    overview_lines = [
+        f"Scanned by {ctx.author.mention}",
+        f"**Ready for promotion:** {len(ready)}",
+        f"**Near promotion:** {len(near)}",
+    ]
+    await promotion_channel.send(
+        content=ping_text,
+        embed=create_styled_embed(
+            "🔎 Full Promotion Scan",
+            f"{ping_text}\n\n" + "\n".join(overview_lines),
+            UIStyle.COLOR_PRIMARY,
+        ),
+    )
+
+    if ready:
+        ready_lines = [
+            f"• {member.mention} — **{rank_data['current_rank']} → {rank_data['next_rank']}** "
+            f"({met}/{total})"
+            for member, _stats, rank_data, met, total in ready
+        ]
+        await promotion_channel.send(
+            embed=create_styled_embed(
+                "🎉 Ready for Promotion",
+                "\n".join(ready_lines[:40])
+                + ("\n…" if len(ready_lines) > 40 else ""),
+                UIStyle.COLOR_SUCCESS,
+            )
+        )
+        for member, stats, _rank_data, _met, _total in ready:
+            if await check_promotion_eligible(member, stats, ctx.guild):
+                await asyncio.sleep(0.4)
+
+    if near:
+        near_lines = [
+            f"• {member.mention} — **{rank_data['current_rank']} → {rank_data['next_rank']}** "
+            f"({met}/{total})"
+            for member, _stats, rank_data, met, total in near
+        ]
+        await promotion_channel.send(
+            embed=create_styled_embed(
+                "📍 Near Promotion",
+                "\n".join(near_lines[:40])
+                + ("\n…" if len(near_lines) > 40 else "")
+                + "\n\nFull progress reports follow:",
+                UIStyle.COLOR_WARNING,
+            )
+        )
+        for member, stats, _rank_data, _met, _total in near:
+            await promotion_channel.send(embed=create_progress_embed(member, stats))
+            await asyncio.sleep(0.5)
+
+    if not ready and not near:
+        await promotion_channel.send(
+            embed=create_styled_embed(
+                "Scan Complete",
+                "No members are ready or near promotion right now.",
+                UIStyle.COLOR_INFO,
+            )
+        )
+
+    await loading.edit(
+        embed=create_styled_embed(
+            "Scan Complete",
+            f"**Ready:** {len(ready)} | **Near:** {len(near)}\n"
+            f"Results posted to {promotion_channel.mention}.",
             UIStyle.COLOR_SUCCESS,
         )
     )
