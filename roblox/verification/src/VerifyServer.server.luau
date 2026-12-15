@@ -7,7 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 -- The bot's address, without a slash at the end, e.g. "https://something.up.railway.app".
 -- Empty means not connected yet.
-local API_URL = ""
+local API_URL = "https://superb-achievement-production-b12ac503.up.railway.app"
 -- Name of the secret holding the bot's key (Creator Dashboard > this game > Secrets). Never put the key
 -- itself in a script.
 local SECRET_NAME = "CovenantApiKey"
