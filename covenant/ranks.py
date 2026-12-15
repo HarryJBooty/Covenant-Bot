@@ -1,7 +1,8 @@
 """The group's ranks and divisions, and how they map to nicknames and Discord roles."""
 
 import re
-from collections.abc import Iterable
+import unicodedata
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import IntEnum
 
@@ -93,6 +94,44 @@ DIVISIONS: dict[int, Division] = {
         Division(934881737, "Ministry of Divine Ingenuity", ("Divine Ingenuity", "Ministry")),
     )
 }
+
+
+@dataclass(frozen=True)
+class GroupRole:
+    """A Discord role shared by everyone at or above a rank."""
+
+    name: str
+    who: str
+    # Tried in order against role names with everything but letters and digits removed.
+    patterns: tuple[str, ...]
+
+
+GROUP_ROLES: dict[int, GroupRole] = {
+    1: GroupRole("Covenant", "everyone with a rank", (r"(the)?covenant(members?|empire)?", r".*covenant.*")),
+    9: GroupRole("NCO", "Major and above", (r"(the)?ncos?(corps)?", r".*noncommi.*", r"nco.*|.*ncos?")),
+    17: GroupRole("Officer Corps", "Officer and above", (r".*officers?corps?.*", r".*officers?.*")),
+    19: GroupRole("Command", "General and above", (r"(the)?(covenant)?command(staff)?", r".*hicom.*", r".*command")),
+    22: GroupRole("High Command", "Lead Command", (r".*highcommand.*", r".*leadcommand.*")),
+}
+
+
+def guess_group_roles(names: Mapping[int, str]) -> dict[int, int]:
+    """Suggest a role for each group role, from {role id: role name}. Ambiguous ones are left out.
+
+    These are only ever suggestions for a person to confirm.
+    """
+    # NFKC turns the decorative letters people use in role names back into plain ones.
+    left = {i: normalise(unicodedata.normalize("NFKC", name)) for i, name in names.items()}
+    found: dict[int, int] = {}
+    for number in (22, 19, 17, 9, 1):  # most specific first, so High Command isn't taken for Command
+        for pattern in GROUP_ROLES[number].patterns:
+            matches = [i for i, name in left.items() if re.fullmatch(pattern, name)]
+            if len(matches) == 1:
+                found[number] = matches[0]
+                del left[matches[0]]
+            if matches:
+                break
+    return found
 
 
 def highest_rank(numbers: Iterable[int]) -> int:

@@ -15,7 +15,7 @@ from covenant.buttons import VerifyButton
 from covenant.config import Config
 from covenant.db import Database
 from covenant.ranks import DIVISIONS, RANKS, highest_rank, next_rank, nickname, normalise, tier_for
-from covenant.ranks import Tier
+from covenant.ranks import GROUP_ROLES, Tier, guess_group_roles
 from covenant.importer import Candidate, plan_import, report
 from covenant.roblox import GroupMember, RobloxClient
 from covenant.requirements import Requirement, Stats
@@ -114,6 +114,69 @@ def test_plan_roles():
     assert plan_roles({19, 500}, Membership(0, frozenset()), ranks, divisions) == (set(), {19})
     # Their rank has no role set up yet: leave what they have alone.
     assert plan_roles({19}, Membership(10, frozenset()), ranks, divisions) == (set(), set())
+
+
+def test_shared_roles_are_cumulative():
+    shared = {1: 101, 9: 109, 17: 117, 19: 119, 22: 122}
+    main = frozenset({16389801})
+    got = {n: plan_roles((), Membership(n, main), {}, {}, shared)[0] for n in (0, 1, 7, 9, 15, 17, 19, 20, 22, 255)}
+    assert got[0] == set() and got[1] == got[7] == {101}
+    assert got[9] == got[15] == {101, 109} and got[17] == {101, 109, 117}
+    assert got[19] == got[20] == {101, 109, 117, 119}
+    assert got[22] == got[255] == set(shared.values())
+    # Demoted from General to Major: the higher ones go, unrelated roles stay.
+    assert plan_roles({101, 109, 117, 119, 5}, Membership(9, main), {}, {}, shared) == (set(), {117, 119})
+
+
+def test_guessing_shared_roles():
+    def guess(*names):
+        return {GROUP_ROLES[n].name: names[i] for n, i in guess_group_roles(dict(enumerate(names))).items()}
+
+    assert guess("[ COVENANT ]", "[ NCO ]", "[ OFFICER CORPS ]", "[ COMMAND ]", "[ HIGH COMMAND ]", "Announcements") == {
+        "Covenant": "[ COVENANT ]", "NCO": "[ NCO ]", "Officer Corps": "[ OFFICER CORPS ]",
+        "Command": "[ COMMAND ]", "High Command": "[ HIGH COMMAND ]",
+    }  # fmt: skip
+    assert guess("The Covenant", "Non-Commissioned Officers", "The Officer Corps", "Covenant Command", "𝐇𝐈𝐆𝐇 𝐂𝐎𝐌𝐌𝐀𝐍𝐃") == {
+        "Covenant": "The Covenant", "NCO": "Non-Commissioned Officers", "Officer Corps": "The Officer Corps",
+        "Command": "Covenant Command", "High Command": "𝐇𝐈𝐆𝐇 𝐂𝐎𝐌𝐌𝐀𝐍𝐃",
+    }  # fmt: skip
+    assert guess("High Command A", "High Command B", "Uncommon", "Commander Ping") == {}  # unclear: ask
+
+
+async def test_shared_roles_screen_saves_only_safe_choices(service):
+    from covenant.cogs.setup import GroupRolesView
+
+    def role(id, name, position):
+        made = FakeRole(id, name, position)
+        made.mention, made.permissions = f"<@&{id}>", discord.Permissions.none()
+        return made
+
+    covenant, nco, major = role(1, "COVENANT", 1), role(2, "NCO", 2), role(3, "Species Major I", 3)
+    roles = [covenant, nco, major]
+    guild = SimpleNamespace(
+        roles=roles, owner_id=9, me=SimpleNamespace(top_role=role(99, "Bot", 99)),
+        get_role=lambda i: discord.utils.get(roles, id=i),
+    )  # fmt: skip
+    replies = []
+
+    async def reply(*, view, ephemeral=False):
+        replies.append(json.dumps(view.to_components()))
+
+    interaction = SimpleNamespace(
+        client=SimpleNamespace(service=service), guild=guild,
+        user=SimpleNamespace(id=9, guild_permissions=discord.Permissions(administrator=True)),
+        response=SimpleNamespace(send_message=reply, edit_message=reply),
+    )  # fmt: skip
+    view = GroupRolesView({})
+    for number, select in view.selects.items():
+        select.chosen = {1: covenant, 9: major}.get(number)
+    assert len(view.to_components()[0]["components"]) == 13
+    await view.save(interaction)
+    assert "already a rank" in replies[-1] and "group_roles" not in service.settings
+    view.selects[9].chosen = nco
+    await view.save(interaction)
+    assert "Shared roles saved" in replies[-1]
+    assert service.role_map(guild).groups == {1: covenant, 9: nco}
 
 
 # --- database -----------------------------------------------------------------------------------------
@@ -342,6 +405,9 @@ class FakeRole:
 
     def __lt__(self, other):
         return self.position < other.position
+
+    def __ge__(self, other):
+        return self.position >= other.position
 
 
 async def test_sync_applies_roles_and_nickname(service):

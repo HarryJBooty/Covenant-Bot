@@ -10,7 +10,7 @@ from discord.ext import commands
 from .. import ui
 from ..buttons import VerifyButton
 from ..importer import ImportPlan, report
-from ..ranks import DIVISIONS, RANKS, Tier
+from ..ranks import DIVISIONS, GROUP_ROLES, RANKS, Tier, guess_group_roles
 from ..service import CHANNELS, ServiceError
 from .common import require, service_of
 
@@ -57,6 +57,91 @@ class ImportButton(dui.Button):
             pass  # a long import can outlive the interaction; the staff log has the result
 
 
+def check_role(interaction: discord.Interaction, role: discord.Role) -> None:
+    """Raise unless the bot can give this role out and the person may choose it."""
+    if role.is_default() or role.managed:
+        raise ServiceError(f"{role.mention} can't be given to people.")
+    if role >= interaction.guild.me.top_role:
+        raise ServiceError(f"Move my role above {role.mention} first.")
+    # Otherwise the bot could be used to hand out a role the person could not give themselves.
+    user = interaction.user
+    if user.id != interaction.guild.owner_id and role >= user.top_role:
+        raise ServiceError("You can only choose roles below your own highest role.")
+
+
+class GroupRoleSelect(dui.RoleSelect):
+    def __init__(self, role: discord.Role | None) -> None:
+        super().__init__(
+            placeholder="Choose a role", min_values=0, max_values=1, default_values=[role] if role else []
+        )
+        self.chosen = role
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        self.chosen = self.values[0] if self.values else None
+        await interaction.response.defer()
+
+
+class GroupRolesView(dui.LayoutView):
+    """The five shared roles, filled in with what's saved or the best guess."""
+
+    def __init__(self, current: dict[int, discord.Role]) -> None:
+        super().__init__(timeout=600)
+        self.selects = {number: GroupRoleSelect(current.get(number)) for number in GROUP_ROLES}
+        box = dui.Container(accent_colour=ui.PLASMA)
+        box.add_item(
+            dui.TextDisplay(
+                "## Shared roles\nCheck each role is the right one, change any that aren't, then press Save. "
+                "Nothing is given out until you do."
+            )
+        )
+        for number, select in self.selects.items():
+            group = GROUP_ROLES[number]
+            box.add_item(dui.TextDisplay(f"**{group.name}** · {group.who}"))
+            box.add_item(dui.ActionRow(select))
+        save = dui.Button(label="Save", style=discord.ButtonStyle.success)
+        save.callback = self.save
+        box.add_item(dui.ActionRow(save))
+        box.add_item(
+            dui.TextDisplay(
+                "-# Linked members below a role's rank will lose it, even if it was given by hand. "
+                "Anything left empty is ignored."
+            )
+        )
+        self.add_item(box)
+
+    async def save(self, interaction: discord.Interaction) -> None:
+        service = service_of(interaction)
+        chosen = {number: s.chosen for number, s in self.selects.items() if s.chosen}
+        try:
+            if await service.tier(interaction.user) < Tier.LEAD_COMMAND:
+                raise ServiceError("Only Lead Command can do this.")
+            if len({r.id for r in chosen.values()}) < len(chosen):
+                raise ServiceError("You've picked the same role twice.")
+            roles = service.role_map(interaction.guild)
+            taken = {r.id for r in (*roles.ranks.values(), *roles.divisions.values())}
+            for role in chosen.values():
+                check_role(interaction, role)
+                if role.id in taken:
+                    raise ServiceError(f"{role.mention} is already a rank or division role.")
+        except ServiceError as error:
+            await interaction.response.send_message(view=ui.error(str(error)), ephemeral=True)
+            return
+        self.stop()
+        await service.set_setting("group_roles", {str(n): r.id for n, r in chosen.items()})
+        lines = [f"{r.mention} for {GROUP_ROLES[n].who}" for n, r in chosen.items()]
+        staff = [r.mention for r in chosen.values() if r.permissions.value & DANGEROUS.value]
+        await interaction.response.edit_message(
+            view=ui.card(
+                "Shared roles saved",
+                ui.bullets(lines) or "None are set.",
+                "⚠️ These have staff permissions: " + ", ".join(staff) if staff else None,
+                "Everyone linked will be updated within about 10 minutes." if chosen else None,
+                colour=ui.GREEN,
+            )
+        )
+        await service.audit(interaction.user.id, "Shared roles chosen", ui.bullets(lines) or "None")
+
+
 class Setup(commands.Cog):
     setup = app_commands.Group(
         name="setup",
@@ -76,9 +161,11 @@ class Setup(commands.Cog):
             for label, has in (("Manage Roles", mine.manage_roles), ("Manage Nicknames", mine.manage_nicknames))
             if not has
         ]
-        mapped = [*roles.ranks.values(), *roles.divisions.values()]
+        mapped = [*roles.ranks.values(), *roles.divisions.values(), *roles.groups.values()]
         problems += [f"Move my role above **{ui.esc(r.name)}**" for r in mapped if r >= guild.me.top_role]
         problems += [f"No role found for **{ui.esc(name)}**" for name in roles.missing]
+        if unset := [g.name for n, g in GROUP_ROLES.items() if n not in roles.groups]:
+            problems.append(f"Use `/setup shared-roles` to choose: {', '.join(unset)}")
         problems += [
             f"No channel set for **{label}**" for kind, label in CHANNELS.items() if not service.channel(kind)
         ]
@@ -104,6 +191,7 @@ class Setup(commands.Cog):
                 "Setup",
                 f"**Rank roles** {len(roles.ranks)}/{len(RANKS)}\n"
                 f"**Division roles** {len(roles.divisions)}/{len(DIVISIONS)}\n"
+                f"**Shared roles** {len(roles.groups)}/{len(GROUP_ROLES)}\n"
                 f"**Automatic ranking** {'on' if service.ranker.enabled else 'off'}",
                 "**To do**\n" + ui.bullets(shown) if shown else "Everything is set up.",
                 colour=ui.AMBER if problems else ui.GREEN,
@@ -131,14 +219,8 @@ class Setup(commands.Cog):
         self, interaction: discord.Interaction, setting: str, key: int, label: str, role: discord.Role
     ) -> None:
         service = service_of(interaction)
-        if role.is_default() or role.managed:
-            raise ServiceError("That role can't be given to people.")
-        if role >= interaction.guild.me.top_role:
-            raise ServiceError(f"Move my role above {role.mention} first.")
-        # Otherwise the bot could be used to hand out a role the person could not give themselves.
+        check_role(interaction, role)
         user = interaction.user
-        if user.id != interaction.guild.owner_id and role >= user.top_role:
-            raise ServiceError("You can only choose roles below your own highest role.")
         await service.set_setting(setting, {**service.settings.get(setting, {}), str(key): role.id})
         text = f"**{label}** now gives {role.mention}."
         if role.permissions.value & DANGEROUS.value:
@@ -161,6 +243,22 @@ class Setup(commands.Cog):
     async def division_role(self, interaction: discord.Interaction, division: str, role: discord.Role) -> None:
         group_id = int(division)
         await self._choose_role(interaction, "division_roles", group_id, DIVISIONS[group_id].name, role)
+
+    @setup.command(name="shared-roles", description="Choose the Covenant, NCO, Officer Corps and command roles")
+    @require(Tier.LEAD_COMMAND)
+    async def shared_roles(self, interaction: discord.Interaction) -> None:
+        service, guild = service_of(interaction), interaction.guild
+        roles = service.role_map(guild)
+        current = dict(roles.groups)
+        if "group_roles" not in service.settings:
+            taken = {r.id for r in (*roles.ranks.values(), *roles.divisions.values())}
+            names = {
+                r.id: r.name
+                for r in guild.roles
+                if not r.is_default() and not r.managed and r.id not in taken
+            }
+            current = {n: guild.get_role(i) for n, i in guess_group_roles(names).items()}
+        await interaction.response.send_message(view=GroupRolesView(current), ephemeral=True)
 
     @setup.command(name="import", description="Link existing members by name. Shows a preview first")
     @require(Tier.LEAD_COMMAND)

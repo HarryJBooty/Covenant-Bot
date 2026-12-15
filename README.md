@@ -39,7 +39,8 @@ until they are ranked. Ranking someone in the group always counts as passing.
    `GAME_API_KEY` should be a long random string.
 3. Deploy. **The first start deletes the old bot's tables** (`users`, `events`, `event_attendance`, `duels`).
 4. Run `/setup status` and work through what it lists. Roles are matched by name; use `/setup rank-role`
-   and `/setup division-role` for any it can't match.
+   and `/setup division-role` for any it can't match. Then run `/setup shared-roles` to confirm the roles
+   shared by several ranks (Covenant, NCO, Officer Corps, Command, High Command).
 5. In both Roblox games: allow HTTP requests, and add a secret named `CovenantApiKey` holding the same value
    as `GAME_API_KEY`, limited to the bot's domain.
 6. Put the bot's address in `API_URL` (`roblox/verification/src/VerifyServer.server.luau`) and in

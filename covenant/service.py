@@ -13,6 +13,7 @@ from .importer import Candidate, ImportPlan, Match, plan_import
 from .db import Database
 from .ranks import (
     DIVISIONS,
+    GROUP_ROLES,
     INQUISITION_GROUP_ID,
     RANKS,
     STARTING_RANK,
@@ -44,6 +45,8 @@ class ServiceError(Exception):
 class RoleMap:
     ranks: dict[int, discord.Role] = field(default_factory=dict)
     divisions: dict[int, discord.Role] = field(default_factory=dict)
+    # Lowest rank that gets it -> role, such as NCO for Major and above.
+    groups: dict[int, discord.Role] = field(default_factory=dict)
     missing: list[str] = field(default_factory=list)
 
 
@@ -64,8 +67,9 @@ def plan_roles(
     membership: Membership,
     rank_roles: Mapping[int, int],
     division_roles: Mapping[int, int],
+    group_roles: Mapping[int, int] = {},
 ) -> tuple[set[int], set[int]]:
-    """(role ids to add, role ids to remove). Only roles in the two maps are ever touched."""
+    """(role ids to add, role ids to remove). Only roles in the maps are ever touched."""
     wanted = {role for group, role in division_roles.items() if group in membership.groups}
     if membership.pending:
         wanted = set()  # nothing at all until their background check is done
@@ -75,6 +79,8 @@ def plan_roles(
     # If the role for their rank has not been set up, keep what they have instead of stripping it.
     if membership.rank and membership.rank not in rank_roles:
         managed -= set(rank_roles.values())
+    wanted |= {role for lowest, role in group_roles.items() if membership.rank >= lowest}
+    managed |= set(group_roles.values())
     held = set(current)
     return wanted - held, (managed & held) - wanted
 
@@ -177,6 +183,11 @@ class Service:
                 result.divisions[group_id] = role
             else:
                 result.missing.append(division.name)
+        # Never matched by name alone: these can carry staff permissions, so someone confirms them.
+        chosen_groups = self.settings.get("group_roles", {})
+        for lowest in GROUP_ROLES:
+            if role := guild.get_role(chosen_groups.get(str(lowest), 0)):
+                result.groups[lowest] = role
         return result
 
     async def _find_member(self, discord_id: int) -> discord.Member | None:
@@ -244,6 +255,7 @@ class Service:
             membership,
             {n: r.id for n, r in roles.ranks.items()},
             {g: r.id for g, r in roles.divisions.items()},
+            {n: r.id for n, r in roles.groups.items()},
         )
         for ids, verb, change in ((add, "Added", member.add_roles), (remove, "Removed", member.remove_roles)):
             usable = []
@@ -277,7 +289,7 @@ class Service:
         if member is None:
             return
         roles = self.role_map(member.guild)
-        managed = {r.id for r in (*roles.ranks.values(), *roles.divisions.values())}
+        managed = {r.id for r in (*roles.ranks.values(), *roles.divisions.values(), *roles.groups.values())}
         remove = [r for r in member.roles if r.id in managed and r < member.guild.me.top_role]
         try:
             if remove:
