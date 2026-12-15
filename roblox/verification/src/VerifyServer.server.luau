@@ -60,7 +60,7 @@ local function Call(path : string, data : any)
 		warn("VerifyServer: refused, HTTP " .. response.StatusCode .. ": " .. tostring(result.error))
 		return Fail(if typeof(result.error) == "string" then result.error else "The bot refused that.")
 	end
-	return { Ok = true, DiscordName = result.discordName, Nickname = result.nickname, Rank = result.rank }
+	return { Ok = true, DiscordName = result.discordName, Nickname = result.nickname, Message = result.message }
 end
 
 remote.OnServerInvoke = function(player : Player, action : any, code : any)

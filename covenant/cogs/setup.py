@@ -82,6 +82,16 @@ class Setup(commands.Cog):
         problems += [
             f"No channel set for **{label}**" for kind, label in CHANNELS.items() if not service.channel(kind)
         ]
+        if inquisition := service.channel("inquisition"):
+            allowed = inquisition.permissions_for(guild.me)
+            role = service.inquisition_role()
+            if not (allowed.view_channel and allowed.send_messages):
+                problems.append(f"I can't post background checks in {inquisition.mention}")
+            elif role and not role.mentionable and not allowed.mention_everyone:
+                problems.append(
+                    f"I can't ping {role.mention} in {inquisition.mention}. Let anyone mention that role, or "
+                    "give me **Mention All Roles** there"
+                )
         if not config.game_api_key:
             problems.append("`GAME_API_KEY` isn't set, so the games can't connect")
         if not config.verify_game_url:

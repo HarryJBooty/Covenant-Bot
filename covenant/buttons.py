@@ -16,7 +16,9 @@ async def send_code(interaction: discord.Interaction) -> None:
     """The private 'here is your code' reply, used by /verify and the panel's button."""
     await interaction.response.defer(ephemeral=True, thinking=True)
     bot = interaction.client
-    code = await bot.service.db.create_code(interaction.user.id, str(interaction.user))
+    code = await bot.service.db.create_code(
+        interaction.user.id, str(interaction.user), interaction.channel_id
+    )
     expires = ui.when(discord.utils.utcnow() + CODE_LIFETIME)
     await interaction.followup.send(
         view=ui.verify_code(code, expires, bot.config.verify_game_url), ephemeral=True
@@ -75,4 +77,60 @@ class PromotionButton(
         await interaction.edit_original_response(view=ui.promotion(row, stats, need, outcome))
 
 
-DYNAMIC_ITEMS = (VerifyButton, PromotionButton)
+async def review_check(
+    interaction: discord.Interaction, check_id: int, approve: bool, reason: str | None = None
+) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        view = await interaction.client.service.review_check(check_id, approve, interaction.user, reason)
+    except ServiceError as error:
+        view = ui.error(str(error))
+    await interaction.followup.send(view=view, ephemeral=True)
+
+
+class DenyCheckModal(dui.Modal, title="Deny background check"):
+    reason = dui.Label(
+        text="Reason",
+        description="Shown on the card for the Inquisition. The member isn't messaged.",
+        component=dui.TextInput(style=discord.TextStyle.paragraph, required=False, max_length=500),
+    )
+
+    def __init__(self, check_id: int) -> None:
+        super().__init__(timeout=900)
+        self.check_id = check_id
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await review_check(interaction, self.check_id, False, self.reason.component.value.strip() or None)
+
+
+class CheckButton(
+    dui.DynamicItem[dui.Button], template=r"covenant:check:(?P<action>approve|deny):(?P<id>\d+)"
+):
+    def __init__(self, action: str, check_id: int) -> None:
+        approve = action == "approve"
+        super().__init__(
+            dui.Button(
+                label="Approve" if approve else "Deny",
+                style=discord.ButtonStyle.success if approve else discord.ButtonStyle.danger,
+                custom_id=f"covenant:check:{action}:{check_id}",
+            )
+        )
+        self.approve = approve
+        self.check_id = check_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match: re.Match[str]):
+        return cls(match["action"], int(match["id"]))
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if self.approve:
+            await review_check(interaction, self.check_id, True)
+        elif await interaction.client.service.may_review_checks(interaction.user):
+            await interaction.response.send_modal(DenyCheckModal(self.check_id))
+        else:
+            await interaction.response.send_message(
+                view=ui.error("Only the Inquisition and High Command can do this."), ephemeral=True
+            )
+
+
+DYNAMIC_ITEMS = (VerifyButton, PromotionButton, CheckButton)

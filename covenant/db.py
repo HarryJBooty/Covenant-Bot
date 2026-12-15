@@ -95,6 +95,25 @@ MIGRATIONS: list[str] = [
         detail TEXT NOT NULL
     );
     """,
+    """
+    -- Where /verify was used, so the result can be announced there.
+    ALTER TABLE verify_codes ADD COLUMN channel_id BIGINT;
+
+    -- status: pending, approved (not ranked on Roblox yet), denied, or closed (ranked, or left the group).
+    CREATE TABLE background_checks (
+        id SERIAL PRIMARY KEY,
+        roblox_id BIGINT NOT NULL REFERENCES members(roblox_id),
+        status TEXT NOT NULL DEFAULT 'pending',
+        outcome TEXT,
+        facts TEXT,
+        reason TEXT,
+        reviewed_by BIGINT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        channel_id BIGINT,
+        message_id BIGINT
+    );
+    CREATE UNIQUE INDEX background_checks_open ON background_checks (roblox_id) WHERE status <> 'closed';
+    """,
 ]
 
 
@@ -231,19 +250,23 @@ class Database:
 
     # --- verification codes -----------------------------------------------------------------------
 
-    async def create_code(self, discord_id: int, discord_name: str) -> str:
+    async def create_code(
+        self, discord_id: int, discord_name: str, channel_id: int | None = None
+    ) -> str:
         await self.pool.execute("DELETE FROM verify_codes WHERE expires_at < now()")
         while True:
             code = f"{secrets.randbelow(1_000_000):06d}"
             try:
                 await self.pool.execute(
-                    "INSERT INTO verify_codes VALUES ($1, $2, $3, $4) ON CONFLICT (discord_id) "
+                    "INSERT INTO verify_codes (code, discord_id, discord_name, expires_at, channel_id) "
+                    "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (discord_id) "
                     "DO UPDATE SET code = excluded.code, discord_name = excluded.discord_name, "
-                    "expires_at = excluded.expires_at",
+                    "expires_at = excluded.expires_at, channel_id = excluded.channel_id",
                     code,
                     discord_id,
                     discord_name,
                     datetime.now(timezone.utc) + CODE_LIFETIME,
+                    channel_id,
                 )
                 return code
             except asyncpg.UniqueViolationError:
@@ -411,6 +434,57 @@ class Database:
             "UPDATE promotions SET status = 'pending', reviewed_by = NULL, reviewed_at = NULL "
             "WHERE id = $1 AND status = 'approved'",
             promotion_id,
+        )
+
+    # --- background checks ------------------------------------------------------------------------
+
+    async def check(self, check_id: int) -> asyncpg.Record | None:
+        return await self.pool.fetchrow(
+            "SELECT c.*, m.username, m.discord_id, m.rank FROM background_checks c "
+            "JOIN members m USING (roblox_id) WHERE c.id = $1",
+            check_id,
+        )
+
+    async def open_check(self, roblox_id: int) -> asyncpg.Record:
+        """The person's current check, starting one if there is none."""
+        await self.pool.execute(
+            "INSERT INTO background_checks (roblox_id) VALUES ($1) ON CONFLICT DO NOTHING", roblox_id
+        )
+        return await self.pool.fetchrow(
+            "SELECT * FROM background_checks WHERE roblox_id = $1 AND status <> 'closed'", roblox_id
+        )
+
+    async def close_check(self, roblox_id: int, outcome: str) -> int | None:
+        """Finish whatever check is open. Returns its id."""
+        return await self.pool.fetchval(
+            "UPDATE background_checks SET status = 'closed', outcome = $2 "
+            "WHERE roblox_id = $1 AND status <> 'closed' RETURNING id",
+            roblox_id,
+            outcome,
+        )
+
+    async def review_check(
+        self, check_id: int, approve: bool, actor: int, reason: str | None = None
+    ) -> bool:
+        """False if it was already decided. A denial can still be turned into an approval."""
+        result = await self.pool.execute(
+            "UPDATE background_checks SET status = $2, reviewed_by = $3, reason = $4 "
+            "WHERE id = $1 AND status = ANY($5::text[])",
+            check_id,
+            "approved" if approve else "denied",
+            actor,
+            reason,
+            ["pending", "denied"] if approve else ["pending"],
+        )
+        return result != "UPDATE 0"
+
+    async def set_check_message(self, check_id: int, facts: str, channel_id: int, message_id: int) -> None:
+        await self.pool.execute(
+            "UPDATE background_checks SET facts = $2, channel_id = $3, message_id = $4 WHERE id = $1",
+            check_id,
+            facts,
+            channel_id,
+            message_id,
         )
 
     # --- medals -----------------------------------------------------------------------------------

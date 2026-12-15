@@ -67,6 +67,10 @@ RANKS: dict[int, Rank] = {
 }
 
 # Ranks earned through requirements. Officer and above are chosen by hand.
+# Held by someone whose background check is approved before they have been ranked on Roblox.
+STARTING_RANK = 1
+INQUISITION_GROUP_ID = 33081203
+
 PROMOTION_LADDER: tuple[int, ...] = (1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15)
 
 

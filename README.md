@@ -23,6 +23,14 @@ step with the Roblox groups, and records events, progress and medals.
 | High Command (19+) | `/event void` `/promotions` `/forcelink` `/unlink` `/medal create, award, revoke, delete` |
 | Lead Command (22+) and Discord administrators | `/setup ...` |
 
+## Background checks
+
+Someone who verifies with only the group's basic **Member** role gets nothing until the Inquisition has checked
+them. The bot posts a card in the Inquisition's channel with the SpiderEye and xTracker commands to copy; bots
+cannot run each other's commands. The reviewer ranks the person in the Roblox group and then presses
+**Approve**. If they approve without ranking, the person gets Species Minor III and the card stays amber
+until they are ranked. Ranking someone in the group always counts as passing.
+
 ## Going live
 
 1. In Discord's developer portal, the bot needs **Server Members Intent**. In the server it needs

@@ -11,7 +11,18 @@ import discord
 from . import requirements, ui
 from .importer import Candidate, ImportPlan, Match, plan_import
 from .db import Database
-from .ranks import DIVISIONS, RANKS, Tier, next_rank, nickname, normalise, rank_name, tier_for
+from .ranks import (
+    DIVISIONS,
+    INQUISITION_GROUP_ID,
+    RANKS,
+    STARTING_RANK,
+    Tier,
+    next_rank,
+    nickname,
+    normalise,
+    rank_name,
+    tier_for,
+)
 from .roblox import GroupRanker, Membership, RobloxClient, RobloxError
 
 log = logging.getLogger(__name__)
@@ -20,7 +31,9 @@ CHANNELS = {
     "events": "Event logs",
     "promotions": "Promotion reviews",
     "audit": "Staff log",
+    "inquisition": "Background checks",
 }
+DEFAULT_CHANNELS = {"inquisition": 1444884464504274986}
 
 
 class ServiceError(Exception):
@@ -40,6 +53,8 @@ class SyncReport:
     username: str
     nickname: str
     divisions: list[str]
+    # ranked, pending (a background check), denied (one), or outside the group
+    state: str = "ranked"
     changes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -80,6 +95,7 @@ class Service:
         self._locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._tasks: set[asyncio.Task] = set()
         self._importing = False
+        self._posting: set[int] = set()
 
     # --- settings ---------------------------------------------------------------------------------
 
@@ -92,7 +108,8 @@ class Service:
 
     def channel(self, kind: str) -> discord.TextChannel | None:
         guild = self.get_guild()
-        channel = guild and guild.get_channel(self.settings.get(f"channel_{kind}", 0))
+        channel_id = self.settings.get(f"channel_{kind}", DEFAULT_CHANNELS.get(kind, 0))
+        channel = guild and guild.get_channel(channel_id)
         return channel if isinstance(channel, discord.TextChannel) else None
 
     async def post(self, kind: str, view: discord.ui.LayoutView) -> None:
@@ -183,12 +200,13 @@ class Service:
             if row is None:
                 raise ServiceError("That person hasn't verified yet. They can use `/verify`.")
             roblox_id = row["roblox_id"]
-            membership = await self.roblox.membership(roblox_id)
+            actual = await self.roblox.membership(roblox_id)
             if username is None:
                 user = (await self.roblox.users_by_id([roblox_id])).get(roblox_id)
                 username = user.name if user else row["username"]
             if username != row["username"]:
                 await self.db.upsert_members({roblox_id: username})
+            membership, state, finished = await self._settle_check(roblox_id, actual)
             await self.db.set_rank(roblox_id, membership.rank)
 
             report = SyncReport(
@@ -198,6 +216,7 @@ class Service:
                 divisions=[]
                 if membership.pending
                 else [d.name for g, d in DIVISIONS.items() if g in membership.groups],
+                state=state,
             )
             member = await self._find_member(discord_id)
             if member is None:
@@ -205,6 +224,8 @@ class Service:
             else:
                 await self._apply(member, membership, report)
 
+        if finished:
+            self.spawn(self.redraw_check(finished))
         if row["rank"] is not None and row["rank"] != membership.rank:
             await self.audit(
                 None,
@@ -364,6 +385,140 @@ class Service:
             self._importing = False
             await self.audit(actor, "Members imported", f"{linked} linked by name, {skipped} skipped.")
         return linked, skipped, waiting
+
+    # --- background checks ------------------------------------------------------------------------
+
+    def inquisition_role(self) -> discord.Role | None:
+        guild = self.get_guild()
+        return self.role_map(guild).divisions.get(INQUISITION_GROUP_ID) if guild else None
+
+    async def may_review_checks(self, member: discord.Member) -> bool:
+        role = self.inquisition_role()
+        return (role is not None and role in member.roles) or await self.tier(member) >= Tier.HIGH_COMMAND
+
+    async def _settle_check(
+        self, roblox_id: int, membership: Membership
+    ) -> tuple[Membership, str, int | None]:
+        """Work out where someone stands with their background check.
+
+        Returns (the membership to act on, their state, a check that has just finished).
+        """
+        if not membership.pending:
+            # Ranking someone in the group is the final word, whether or not Approve was pressed.
+            outcome = "ranked" if membership.rank else "left"
+            finished = await self.db.close_check(roblox_id, outcome)
+            return membership, "ranked" if membership.rank else "outside", finished
+        check = await self.db.open_check(roblox_id)
+        if check["status"] == "approved":
+            return Membership(STARTING_RANK, membership.groups), "ranked", None
+        if check["status"] == "denied":
+            return membership, "denied", None
+        if check["message_id"] is None:  # new, or it could not be posted last time
+            self.spawn(self._post_check(check["id"]))
+        return membership, "pending", None
+
+    async def _post_check(self, check_id: int) -> None:
+        channel = self.channel("inquisition")
+        if channel is None:
+            log.warning("Background check %d is waiting: I can't see the Inquisition channel", check_id)
+            return
+        if check_id in self._posting:
+            return
+        self._posting.add(check_id)
+        try:
+            row = await self.db.check(check_id)
+            if row["status"] != "pending" or row["message_id"]:
+                return
+            facts = ui.account_facts(await self.roblox.account_facts(row["roblox_id"]))
+            role = self.inquisition_role()
+            message = await channel.send(
+                view=ui.background_check({**row, "facts": facts}, role.id if role else None),
+                allowed_mentions=discord.AllowedMentions(
+                    everyone=False, users=False, roles=[role] if role else False
+                ),
+            )
+            await self.db.set_check_message(check_id, facts, channel.id, message.id)
+        except discord.HTTPException as error:
+            log.warning("Could not post background check %d: %s", check_id, error)
+        finally:
+            self._posting.discard(check_id)
+
+    async def redraw_check(self, check_id: int) -> None:
+        row = await self.db.check(check_id)
+        guild = self.get_guild()
+        channel = guild.get_channel(row["channel_id"]) if guild and row["channel_id"] else None
+        if channel is None:
+            return
+        try:
+            await channel.get_partial_message(row["message_id"]).edit(view=ui.background_check(row))
+        except discord.HTTPException as error:
+            log.warning("Could not update background check %d: %s", check_id, error)
+
+    async def review_check(
+        self, check_id: int, approve: bool, reviewer: discord.Member, reason: str | None = None
+    ) -> discord.ui.LayoutView:
+        """Record a decision and act on it. Returns the private reply for the reviewer."""
+        if not await self.may_review_checks(reviewer):
+            raise ServiceError("Only the Inquisition and High Command can do this.")
+        row = await self.db.check(check_id)
+        if row is None:
+            raise ServiceError("That background check no longer exists.")
+        if row["discord_id"] == reviewer.id:
+            raise ServiceError("You can't review your own background check.")
+        if not await self.db.review_check(check_id, approve, reviewer.id, reason):
+            raise ServiceError("That background check has already been dealt with.")
+        name = ui.esc(row["username"])
+        await self.audit(
+            reviewer.id,
+            "Background check passed" if approve else "Background check failed",
+            f"**{name}**" + (f"\n{ui.esc(reason)}" if reason else ""),
+        )
+        if not approve:
+            await self.redraw_check(check_id)
+            return ui.ok("Denied", f"**{name}** won't get any roles. They haven't been told.")
+
+        report = None
+        if row["discord_id"]:
+            try:
+                report = await self.sync(row["discord_id"])
+            except (RobloxError, ServiceError) as error:
+                log.warning("Approved %s but could not sync: %s", row["username"], error)
+        await self.redraw_check(check_id)
+        if report is None:
+            return ui.ok("Approved", "I couldn't update their roles just now, so I'll keep trying.")
+        if (await self.db.check(check_id))["status"] == "closed":
+            return ui.synced("Approved", report)
+        return ui.card(
+            "Approved, but they aren't ranked yet",
+            f"**{name}** has no rank in the Roblox group, so I've given them **Species Minor III** for now.",
+            f"⚠️ **Remember to rank them in the [Roblox group]({ui.GROUP_URL}).**",
+            "**Needs attention**\n" + ui.bullets(report.warnings) if report.warnings else None,
+            colour=ui.AMBER,
+            footer="Only just ranked them? Roblox can take a moment to catch up, and I'll check again.",
+        )
+
+    async def announce_verified(
+        self, discord_id: int, channel_id: int | None, username: str, state: str
+    ) -> None:
+        """Tell someone their code worked, where they used /verify or else by DM."""
+        view = ui.verified(discord_id, username, state)
+        mentions = discord.AllowedMentions(
+            everyone=False, roles=False, users=[discord.Object(discord_id)]
+        )
+        guild = self.get_guild()
+        channel = guild.get_channel_or_thread(channel_id) if guild and channel_id else None
+        try:
+            if channel is not None:
+                await channel.send(view=view, allowed_mentions=mentions)
+                return
+        except discord.HTTPException as error:
+            log.warning("Could not announce a verification in channel %s: %s", channel_id, error)
+        member = await self._find_member(discord_id)
+        if member:
+            try:
+                await member.send(view=view)
+            except discord.HTTPException:
+                log.info("Could not DM %s about their verification", discord_id)
 
     # --- events -----------------------------------------------------------------------------------
 

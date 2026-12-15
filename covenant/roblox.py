@@ -3,6 +3,7 @@
 import asyncio
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime
 
 import aiohttp
 
@@ -114,6 +115,30 @@ class RobloxClient:
             json={"usernames": names[:100], "excludeBannedUsers": False},
         )
         return {u["requestedUsername"].lower(): RobloxUser(u["id"], u["name"]) for u in data["data"]}
+
+    async def account_facts(self, user_id: int) -> dict:
+        """Public details for a background check. Anything Roblox won't say is left out."""
+        facts: dict = {}
+        try:
+            user = await self._json("GET", f"https://users.roblox.com/v1/users/{user_id}")
+            facts["created"] = datetime.fromisoformat(user["created"])
+        except (RobloxError, KeyError, ValueError):
+            pass
+        try:
+            url = f"https://users.roblox.com/v1/users/{user_id}/username-history?limit=10&sortOrder=Desc"
+            facts["old_names"] = [entry["name"] for entry in (await self._json("GET", url))["data"]]
+        except (RobloxError, KeyError):
+            pass
+        try:
+            url = f"https://friends.roblox.com/v1/users/{user_id}/friends/count"
+            facts["friends"] = (await self._json("GET", url))["count"]
+        except (RobloxError, KeyError):
+            pass
+        try:
+            facts["groups"] = len((await self.membership(user_id)).groups)
+        except RobloxError:
+            pass
+        return facts
 
     async def headshot(self, user_id: int) -> str | None:
         try:

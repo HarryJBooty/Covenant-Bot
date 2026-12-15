@@ -182,9 +182,7 @@ local function Continue()
 		Show("Done")
 		title.Text = "VERIFIED"
 		accountLabel.Text = result.Nickname or localPlayer.Name
-		info.Text = if result.Nickname
-			then "You're linked as " .. tostring(result.Rank) .. ". Your Discord roles are ready."
-			else "You're linked. Roblox is slow right now, so your roles will arrive in a few minutes."
+		info.Text = result.Message or "Your Discord account is linked."
 		ShowMessage("You can leave the game now.", COLORS.Good)
 	end
 end

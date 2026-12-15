@@ -17,6 +17,13 @@ log = logging.getLogger(__name__)
 
 KEY_HEADER = "X-Covenant-Key"
 MAX_ATTENDEES = 200
+VERIFIED_TEXT = {
+    "ranked": "Your Discord roles are ready.",
+    "pending": "Next is a background check. If you pass, your roles are given automatically.",
+    "denied": "Your background check was already reviewed. Speak to the Inquisition.",
+    "outside": "Now join the Covenant group on Roblox to start your background check.",
+    "later": "Roblox is slow right now, so your roles will follow in a few minutes.",
+}
 CODE_TRIES = 8  # wrong codes per account...
 CODE_WINDOW = 600  # ...per this many seconds
 
@@ -120,7 +127,10 @@ def create_app(service: Service, api_key: str) -> web.Application:
         if row is None:
             raise wrong_code(roblox_id)
         report = await service.link(row["discord_id"], roblox_id, user.name, "game")
+        state = report.state if report else "later"
+        service.spawn(service.announce_verified(row["discord_id"], row["channel_id"], user.name, state))
         return reply(
+            message=VERIFIED_TEXT[state],
             discordName=row["discord_name"],
             rank=rank_name(report.rank) if report else None,
             nickname=report.nickname if report else None,

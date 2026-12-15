@@ -96,7 +96,7 @@ def verify_code(code: str, expires: str, game_url: str) -> ui.LayoutView:
     return card(
         "Your verification code",
         f"# `{code[:3]} {code[3:]}`",
-        "Join the verification game and enter this code. Your roles will appear here by themselves."
+        "Join the verification game and enter this code. I'll post here when it's done."
         if game_url
         else "The verification game's link hasn't been set up yet. Ask a member of High Command.",
         colour=PLASMA,
@@ -139,6 +139,86 @@ def import_preview(plan, buttons: Sequence[ui.Item] = ()) -> ui.LayoutView:
         footer="The button stops working after 10 minutes. Run the command again if you need longer.",
         buttons=buttons,
     )
+
+
+# --- background checks --------------------------------------------------------------------------------
+
+GROUP_URL = "https://www.roblox.com/communities/16389801"
+
+
+def verified(discord_id: int, username: str | None, state: str) -> ui.LayoutView:
+    """Posted where someone used /verify once they have entered their code."""
+    text = {
+        "ranked": "Your roles and nickname are set. Welcome back.",
+        "pending": "The Inquisition will now run a background check on you. If you pass, your roles will be "
+        "given to you automatically.\n\n**You don't need to do anything else.**",
+        "denied": "Your background check has already been reviewed. Speak to a member of the Inquisition.",
+        "outside": f"You aren't in the Roblox group yet. [Join it here]({GROUP_URL}) and your background "
+        "check will start by itself.",
+        "later": "Roblox is being slow, so the rest will follow within a few minutes. "
+        "You don't need to do anything else.",
+    }[state]
+    return card(
+        "Verification complete",
+        f"<@{discord_id}>, your Discord is now linked to **{esc(username or 'your Roblox account')}**.",
+        text,
+        colour=GREEN if state == "ranked" else PLASMA,
+    )
+
+
+def account_facts(facts: dict) -> str:
+    lines = []
+    if created := facts.get("created"):
+        days = (discord.utils.utcnow() - created).days
+        lines.append(f"**Account made** {when(created, 'D')}, {days:,} days ago{' ⚠️' if days < 60 else ''}")
+    if "old_names" in facts:
+        names = ", ".join(esc(n) for n in facts["old_names"]) or "None"
+        lines.append(f"**Previous usernames** {names}")
+    if "friends" in facts:
+        lines.append(f"**Friends** {facts['friends']}")
+    if "groups" in facts:
+        lines.append(f"**Groups** {facts['groups']}")
+    return "\n".join(lines) or "Roblox didn't return any account details."
+
+
+def background_check(row, role_id: int | None = None) -> ui.LayoutView:
+    """One card for a check's whole life: it is redrawn as the status changes."""
+    from .buttons import CheckButton
+
+    name, status, reviewer = row["username"], row["status"], row["reviewed_by"]
+    who = f"**{esc(name)}** · [Roblox profile](https://www.roblox.com/users/{row['roblox_id']}/profile)"
+    if row["discord_id"]:
+        who += f"\n**Discord** <@{row['discord_id']}>"
+    by = f" by <@{reviewer}>" if reviewer else ""
+    steps = None
+    buttons: list[ui.Item] = []
+    if status == "pending":
+        title, colour = "Background check needed", AMBER
+        who = (f"<@&{role_id}>\n" if role_id else "") + who
+        steps = (
+            "**1. Run both checks**\n"
+            f"```\n/background-check roblox-username: {name}\n```\n```\n/xt robloxusername: {name}\n```\n"
+            f"**2. If they pass, rank them in the [Roblox group]({GROUP_URL}) first**\n"
+            "**3. Then press Approve.** Their roles and nickname update by themselves."
+        )
+        buttons = [CheckButton("approve", row["id"]), CheckButton("deny", row["id"])]
+    elif status == "approved":
+        title, colour = "Approved, but not ranked yet", AMBER
+        steps = (
+            f"Approved{by}.\n\n⚠️ **Still to do: rank them in the [Roblox group]({GROUP_URL}).** They have "
+            "Species Minor III here until then. This card turns green when it's done."
+        )
+    elif status == "denied":
+        title, colour = "Background check failed", RED
+        steps = f"Denied{by}." + (f"\n**Reason** {esc(row['reason'])}" if row["reason"] else "")
+        buttons = [CheckButton("approve", row["id"])]
+    elif row["outcome"] == "ranked":
+        title, colour = "Background check passed", GREEN
+        steps = (f"Approved{by}. " if by else "") + f"Ranked in the group as **{rank_name(row['rank'])}**."
+    else:
+        title, colour = "Background check closed", PURPLE
+        steps = "They left the Roblox group. If they rejoin, a new check will start."
+    return card(title, who, row["facts"], steps, colour=colour, buttons=buttons, footer=f"Check #{row['id']}")
 
 
 # --- records ------------------------------------------------------------------------------------------

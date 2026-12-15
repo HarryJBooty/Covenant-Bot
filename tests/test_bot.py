@@ -1,6 +1,7 @@
 """Tests against a real, throwaway Postgres. Roblox and Discord are faked."""
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import asyncpg
@@ -41,6 +42,9 @@ class FakeRoblox:
         if self.down:
             raise RobloxError("down")
         return self.memberships[user_id]
+
+    async def account_facts(self, user_id):
+        return {"created": discord.utils.utcnow(), "old_names": ["Old_Name"], "friends": 3, "groups": 2}
 
     async def users_by_id(self, ids):
         if self.down:
@@ -460,3 +464,149 @@ async def test_basic_members_get_nothing():
 
     plan = plan_import([person(1, "Newbie", ranks=())], [GroupMember(10, "Newbie", 0)], ())
     assert not plan.matches and len(plan.doubtful) == 1
+
+
+# --- background checks --------------------------------------------------------------------------------
+
+WAITING = Membership(0, frozenset({16389801, 32448744}))
+
+
+class FakeChannel:
+    def __init__(self, id=1):
+        self.id, self.mention, self.sent, self.edits = id, "#c", [], []
+
+    async def send(self, *, view, allowed_mentions=None):
+        assert view.to_components() and view.content_length() <= 4000
+        self.sent.append((json.dumps(view.to_components()), allowed_mentions))
+        return SimpleNamespace(id=900 + len(self.sent))
+
+    def get_partial_message(self, id):
+        async def edit(*, view):
+            self.edits.append(json.dumps(view.to_components()))
+
+        return SimpleNamespace(edit=edit)
+
+
+@pytest.fixture
+async def checks(service, monkeypatch):
+    """The service with a fake Inquisition channel and an inquisitor."""
+    channel, inquisitors = FakeChannel(), FakeRole(70, "Covenant Inquisition", 5)
+    guild = SimpleNamespace(
+        roles=[inquisitors],
+        get_channel=lambda i: channel,
+        get_channel_or_thread=lambda i: channel,
+        get_role=lambda i: None,
+    )
+    service.get_guild = lambda: guild
+    monkeypatch.setattr(service, "channel", lambda kind: channel if kind == "inquisition" else None)
+
+    async def nobody(discord_id):
+        return None
+
+    monkeypatch.setattr(service, "_find_member", nobody)
+    service.roblox.memberships[RECRUIT] = WAITING
+
+    def member(id, *roles):
+        return SimpleNamespace(
+            id=id, roles=list(roles), guild_permissions=SimpleNamespace(administrator=False)
+        )
+
+    async def settle():
+        while service._tasks:
+            await asyncio.gather(*service._tasks)
+
+    return SimpleNamespace(
+        service=service, channel=channel, settle=settle, inquisitor=member(8, inquisitors), member=member
+    )
+
+
+async def test_check_is_posted_once_after_verifying(checks, aiohttp_client):
+    service = checks.service
+    api = await aiohttp_client(create_app(service, KEY), headers=HEADERS)
+    code = await service.db.create_code(1, "harry", 55)
+    result = await (await api.post("/v1/verify/confirm", json={"robloxId": RECRUIT, "code": code})).json()
+    assert "background check" in result["message"]
+    await checks.settle()
+    await service.sync(1)
+    await checks.settle()
+    (done,) = [s for s in checks.channel.sent if "Verification complete" in s[0]]
+    assert "You don't need to do anything else" in done[0]
+    assert [u.id for u in done[1].users] == [1]
+    (card,) = [s for s in checks.channel.sent if "Background check needed" in s[0]]
+    assert "/background-check roblox-username: Recruit" in card[0] and "/xt robloxusername: Recruit" in card[0]
+    assert "<@&70>" in card[0] and [r.id for r in card[1].roles] == [70]
+    assert (await service.db.member(RECRUIT))["rank"] == 0
+
+
+async def test_ranked_then_approved(checks):
+    service = checks.service
+    await service.link(1, RECRUIT, "Recruit", "game")
+    await checks.settle()
+    check = await service.db.open_check(RECRUIT)
+    service.roblox.memberships[RECRUIT] = Membership(1, WAITING.groups)
+    reply = await service.review_check(check["id"], True, checks.inquisitor)
+    assert "aren't ranked" not in json.dumps(reply.to_components())
+    await checks.settle()
+    assert (await service.db.check(check["id"]))["outcome"] == "ranked"
+    assert "Background check passed" in checks.channel.edits[-1]
+    with pytest.raises(ServiceError):
+        await service.review_check(check["id"], True, checks.inquisitor)
+
+
+async def test_approved_without_ranking_gives_minor_until_ranked(checks):
+    service = checks.service
+    await service.link(1, RECRUIT, "Recruit", "game")
+    await checks.settle()
+    check = await service.db.open_check(RECRUIT)
+    reply = json.dumps((await service.review_check(check["id"], True, checks.inquisitor)).to_components())
+    assert "Remember to rank them" in reply and "Species Minor III" in reply
+    report = await service.sync(1)
+    assert (report.rank, report.nickname, report.divisions) == (1, "Minor Recruit", ["Navy Rangers"])
+    assert "not ranked yet" in checks.channel.edits[-1]
+    service.roblox.memberships[RECRUIT] = Membership(2, WAITING.groups)
+    assert (await service.sync(1)).rank == 2
+    await checks.settle()
+    assert "Background check passed" in checks.channel.edits[-1]
+    # Put back to the basic role later: that needs a fresh check, not the old approval.
+    service.roblox.memberships[RECRUIT] = WAITING
+    assert (await service.sync(1)).state == "pending"
+    await checks.settle()
+
+
+async def test_denied_stays_denied_until_approved(checks):
+    service = checks.service
+    await service.link(1, RECRUIT, "Recruit", "game")
+    await checks.settle()
+    check = await service.db.open_check(RECRUIT)
+    await service.review_check(check["id"], False, checks.inquisitor, "Known exploiter")
+    assert "Known exploiter" in checks.channel.edits[-1]
+    report = await service.sync(1)
+    assert (report.rank, report.state) == (0, "denied")
+    await service.review_check(check["id"], True, checks.inquisitor)
+    assert (await service.sync(1)).rank == 1
+
+
+async def test_who_may_review(checks):
+    service = checks.service
+    await service.link(1, RECRUIT, "Recruit", "game")
+    await service.db.link(20, OFFICER, "Boss", "game")
+    await service.db.set_rank(OFFICER, 18)
+    await checks.settle()
+    check = await service.db.open_check(RECRUIT)
+    for reviewer in (checks.member(9), checks.member(20), checks.member(1, *checks.inquisitor.roles)):
+        with pytest.raises(ServiceError):  # nobody, a Commander, and the person being checked
+            await service.review_check(check["id"], True, reviewer)
+    await service.db.set_rank(OFFICER, 19)
+    await service.review_check(check["id"], True, checks.member(20))
+
+
+async def test_leaving_the_group_closes_the_check(checks):
+    service = checks.service
+    await service.link(1, RECRUIT, "Recruit", "game")
+    await checks.settle()
+    service.roblox.memberships[RECRUIT] = Membership(0, frozenset())
+    assert (await service.sync(1)).state == "outside"
+    await checks.settle()
+    assert "left the Roblox group" in checks.channel.edits[-1]
+    for state in ("ranked", "pending", "denied", "outside", "later"):
+        assert ui.verified(1, "Recruit", state).to_components()
