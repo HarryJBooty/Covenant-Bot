@@ -204,6 +204,23 @@ class Database:
             await conn.execute("DELETE FROM verify_codes WHERE discord_id = $1", discord_id)
         return previous if previous != discord_id else None
 
+    async def link_if_free(self, discord_id: int, roblox_id: int, username: str, method: str) -> bool:
+        """Link two accounts only if neither is linked yet. Never replaces a link someone made."""
+        async with self.pool.acquire() as conn:
+            try:
+                async with conn.transaction():
+                    await self._upsert(conn, {roblox_id: username})
+                    result = await conn.execute(
+                        "UPDATE members SET discord_id = $1, linked_at = now(), link_method = $3 "
+                        "WHERE roblox_id = $2 AND discord_id IS NULL",
+                        discord_id,
+                        roblox_id,
+                        method,
+                    )
+            except asyncpg.UniqueViolationError:
+                return False  # that Discord account is linked to a different Roblox account
+        return result != "UPDATE 0"
+
     async def unlink(self, discord_id: int) -> bool:
         result = await self.pool.execute(
             "UPDATE members SET discord_id = NULL, linked_at = NULL, link_method = NULL "

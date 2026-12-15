@@ -37,6 +37,8 @@ step with the Roblox groups, and records events, progress and medals.
 6. Put the bot's address in `API_URL` (`roblox/verification/src/VerifyServer.server.luau`) and in
    `ApiUrl` (`src/shared/EventLogConfig.luau` in the Rally Bay project), then publish both games.
 7. Post the panel with `/setup verify-panel`.
+8. `/setup import` links existing members by name, after showing a preview. Officers always verify
+   themselves.
 
 ## Changing things
 

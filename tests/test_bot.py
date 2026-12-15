@@ -15,6 +15,8 @@ from covenant.config import Config
 from covenant.db import Database
 from covenant.ranks import DIVISIONS, RANKS, highest_rank, next_rank, nickname, normalise, tier_for
 from covenant.ranks import Tier
+from covenant.importer import Candidate, plan_import, report
+from covenant.roblox import GroupMember
 from covenant.requirements import Requirement, Stats
 from covenant.roblox import Membership, RobloxError, RobloxUser
 from covenant.service import Service, ServiceError, plan_roles
@@ -371,3 +373,60 @@ async def test_sync_applies_roles_and_nickname(service):
     assert calls == {"add": {minor, rangers}, "remove": {warrior}, "nick": "Minor Recruit"}
     assert report.warnings == [] and report.divisions == ["Navy Rangers"]
     assert ui.synced("Updated", report).to_components()
+
+
+# --- importing existing members -----------------------------------------------------------------------
+
+
+def person(id, *names, ranks=(1,)):
+    return Candidate(id, f"user{id}", names, frozenset(ranks))
+
+
+def test_import_only_takes_safe_matches():
+    group = [
+        GroupMember(10, "Alpha_One", 1), GroupMember(11, "Bravo", 9), GroupMember(12, "Chief", 17),
+        GroupMember(13, "Delta", 1), GroupMember(14, "Echo", 1), GroupMember(15, "Major", 1),
+        GroupMember(16, "Foxtrot", 1),
+    ]  # fmt: skip
+    plan = plan_import(
+        [
+            person(1, "Minor alpha_one", "whatever"),
+            person(2, "[Elite] Major Bravo", ranks=(9,)),
+            person(3, "Officer Chief", ranks=(17,)),  # has permissions: must verify
+            person(4, "Chief", ranks=(1,)),  # somebody posing as them
+            person(5, "Delta"), person(6, "xX Delta Xx"),  # two claims on one account
+            person(7, "Echo"),  # already linked
+            person(8, "Major Nobody"),  # "Major" is a rank word, not the user called Major
+            person(9, "Foxtrot", ranks=(9,)),  # roles disagree
+            person(10, "Foxtrot or Bravo"),  # ambiguous
+            person(11, "Foxtrot", ranks=()),
+        ],
+        group, linked={14},
+    )  # fmt: skip
+    assert {(m.candidate.discord_id, m.account.id) for m in plan.matches} == {(1, 10), (2, 11)}
+    assert {c.discord_id for c, _ in plan.doubtful} == {3, 4, 5, 6, 7, 9, 10, 11}
+    assert [c.discord_id for c in plan.unmatched] == [8]
+    assert "user1 -> Alpha_One" in report(plan)
+    assert ui.import_preview(plan).to_components()
+
+
+async def test_import_never_replaces_links(service):
+    db = service.db
+    await db.link(1, RECRUIT, "Recruit", "game")
+    assert not await db.link_if_free(2, RECRUIT, "Recruit", "import")  # Roblox account taken
+    assert not await db.link_if_free(1, OTHER, "Other", "import")  # Discord account taken
+    assert (await db.member_by_discord(1))["roblox_id"] == RECRUIT
+    assert await db.link_if_free(2, OTHER, "Other", "import")
+
+
+async def test_run_import(service):
+    good = plan_import([person(1, "Recruit")], [GroupMember(RECRUIT, "Recruit", 1)], ()).matches
+    # Promoted to officer between the preview and the click.
+    stale = plan_import([person(2, "Boss")], [GroupMember(OFFICER, "Boss", 1)], ()).matches
+    assert await service.run_import(good + stale, 9) == (1, 1, 0)
+    assert (await service.db.member_by_discord(1))["link_method"] == "import"
+    assert await service.db.member_by_discord(2) is None
+    assert await service.run_import(good, 9) == (0, 1, 0)
+    # Verifying properly afterwards wins.
+    await service.link(3, RECRUIT, "Recruit", "game")
+    assert await service.db.member_by_discord(1) is None

@@ -1,11 +1,15 @@
 """Server setup. Lead Command and Discord administrators only."""
 
+import io
+
 import discord
 from discord import app_commands
+from discord import ui as dui
 from discord.ext import commands
 
 from .. import ui
 from ..buttons import VerifyButton
+from ..importer import ImportPlan, report
 from ..ranks import DIVISIONS, RANKS, Tier
 from ..service import CHANNELS, ServiceError
 from .common import require, service_of
@@ -13,6 +17,44 @@ from .common import require, service_of
 DANGEROUS = discord.Permissions(
     administrator=True, manage_guild=True, manage_roles=True, ban_members=True, kick_members=True
 )
+
+
+class ImportButton(dui.Button):
+    def __init__(self, plan: ImportPlan) -> None:
+        count = len(plan.matches)
+        super().__init__(
+            label=f"Link {count} member{'' if count == 1 else 's'}", style=discord.ButtonStyle.success
+        )
+        self.plan = plan
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        service = service_of(interaction)
+        if await service.tier(interaction.user) < Tier.LEAD_COMMAND:
+            await interaction.response.send_message(
+                view=ui.error("Only Lead Command can do this."), ephemeral=True
+            )
+            return
+        self.view.stop()
+        await interaction.response.edit_message(
+            view=ui.card(
+                "Importing",
+                f"Linking {len(self.plan.matches)} members. This can take several minutes.",
+                "The result will be posted here, and in the staff log if you've set one.",
+                colour=ui.PLASMA,
+            )
+        )
+        try:
+            linked, skipped, waiting = await service.run_import(self.plan.matches, interaction.user.id)
+            text = f"**{linked}** linked, **{skipped}** skipped."
+            if waiting:
+                text += f"\n{waiting} will get their roles within the next 10 to 20 minutes."
+            view = ui.ok("Import finished", text)
+        except ServiceError as error:
+            view = ui.error(str(error))
+        try:
+            await interaction.followup.send(view=view, ephemeral=True)
+        except discord.HTTPException:
+            pass  # a long import can outlive the interaction; the staff log has the result
 
 
 class Setup(commands.Cog):
@@ -109,6 +151,18 @@ class Setup(commands.Cog):
     async def division_role(self, interaction: discord.Interaction, division: str, role: discord.Role) -> None:
         group_id = int(division)
         await self._choose_role(interaction, "division_roles", group_id, DIVISIONS[group_id].name, role)
+
+    @setup.command(name="import", description="Link existing members by name. Shows a preview first")
+    @require(Tier.LEAD_COMMAND)
+    async def import_(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        plan = await service_of(interaction).preview_import()
+        view = ui.import_preview(plan, [ImportButton(plan)] if plan.matches else [])
+        view.timeout = 600
+        await interaction.followup.send(view=view, ephemeral=True)
+        await interaction.followup.send(
+            file=discord.File(io.BytesIO(report(plan).encode()), "import-preview.txt"), ephemeral=True
+        )
 
     @setup.command(name="verify-panel", description="Post the verification panel in a channel")
     @require(Tier.LEAD_COMMAND)

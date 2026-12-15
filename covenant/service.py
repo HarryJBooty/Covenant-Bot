@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import discord
 
 from . import requirements, ui
+from .importer import Candidate, ImportPlan, Match, plan_import
 from .db import Database
 from .ranks import DIVISIONS, RANKS, Tier, next_rank, nickname, normalise, rank_name, tier_for
 from .roblox import GroupRanker, Membership, RobloxClient, RobloxError
@@ -76,6 +77,7 @@ class Service:
         self.settings: dict = {}
         self._locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._tasks: set[asyncio.Task] = set()
+        self._importing = False
 
     # --- settings ---------------------------------------------------------------------------------
 
@@ -304,6 +306,60 @@ class Service:
         except RobloxError as error:
             log.warning("Linked %s but could not sync: %s", username, error)
             return None
+
+    async def preview_import(self) -> ImportPlan:
+        """Match unverified members to accounts in the group by name. Changes nothing."""
+        guild = self.get_guild()
+        if guild is None:
+            raise ServiceError("I can't see the server right now. Try again in a minute.")
+        group = await self.roblox.group_members()
+        rows = await self.db.linked_members()
+        linked_here = {r["discord_id"] for r in rows}
+        number_of = {role.id: number for number, role in self.role_map(guild).ranks.items()}
+        candidates = [
+            Candidate(
+                m.id,
+                str(m),
+                tuple(n for n in (m.nick, m.global_name, m.name) if n),
+                frozenset(number_of[r.id] for r in m.roles if r.id in number_of),
+            )
+            for m in guild.members
+            if not m.bot and m.id not in linked_here
+        ]
+        return plan_import(candidates, group, {r["roblox_id"] for r in rows})
+
+    async def run_import(self, matches: list[Match], actor: int) -> tuple[int, int, int]:
+        """Link and sync approved matches. Returns (linked, skipped, linked but not synced yet)."""
+        if self._importing:
+            raise ServiceError("An import is already running.")
+        self._importing = True
+        linked = skipped = waiting = 0
+        try:
+            for match in matches:
+                discord_id, account = match.candidate.discord_id, match.account
+                try:
+                    # The preview may be minutes old, and ranks decide who may be linked this way.
+                    rank = (await self.roblox.membership(account.id)).rank
+                except RobloxError:
+                    skipped += 1
+                    continue
+                if rank != account.rank or not await self.db.link_if_free(
+                    discord_id, account.id, account.name, "import"
+                ):
+                    skipped += 1
+                    continue
+                linked += 1
+                await self.db.audit(actor, "Account linked", f"{discord_id} is {account.name} (by import)")
+                try:
+                    await self.sync(discord_id, account.name)
+                except (RobloxError, ServiceError) as error:
+                    log.warning("Imported %s but could not sync: %s", account.name, error)
+                    waiting += 1
+                await asyncio.sleep(0.5)
+        finally:
+            self._importing = False
+            await self.audit(actor, "Members imported", f"{linked} linked by name, {skipped} skipped.")
+        return linked, skipped, waiting
 
     # --- events -----------------------------------------------------------------------------------
 

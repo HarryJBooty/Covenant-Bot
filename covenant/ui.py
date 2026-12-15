@@ -128,6 +128,19 @@ def whois(row, thumb: str | None) -> ui.LayoutView:
     )
 
 
+def import_preview(plan, buttons: Sequence[ui.Item] = ()) -> ui.LayoutView:
+    return card(
+        "Import preview",
+        f"**{len(plan.matches)}** can be linked\n**{len(plan.doubtful)}** look doubtful and will be left alone\n"
+        f"**{len(plan.unmatched)}** have no matching name in the group",
+        "Nothing has changed yet. Read through the attached list before you approve it.\n"
+        "Anyone linked to the wrong account can fix it with `/verify`.",
+        colour=PLASMA,
+        footer="The button stops working after 10 minutes. Run the command again if you need longer.",
+        buttons=buttons,
+    )
+
+
 # --- records ------------------------------------------------------------------------------------------
 
 

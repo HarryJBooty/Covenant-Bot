@@ -20,6 +20,13 @@ class RobloxUser:
 
 
 @dataclass(frozen=True)
+class GroupMember:
+    id: int
+    name: str
+    rank: int
+
+
+@dataclass(frozen=True)
 class Membership:
     rank: int  # highest real rank in the main group, 0 if not in it
     groups: frozenset[int]  # every group they are in
@@ -57,6 +64,25 @@ class RobloxClient:
         for entry in data["data"]:
             ranks[entry["group"]["id"]].append(entry["role"]["rank"])
         return Membership(highest_rank(ranks.get(MAIN_GROUP_ID, ())), frozenset(ranks))
+
+    async def group_members(self) -> list[GroupMember]:
+        """Everyone in the main group."""
+        names: dict[int, str] = {}
+        ranks: dict[int, list[int]] = defaultdict(list)
+        cursor = ""
+        while True:
+            data = await self._json(
+                "GET",
+                f"https://groups.roblox.com/v1/groups/{MAIN_GROUP_ID}/users",
+                params={"limit": "100", "sortOrder": "Asc", "cursor": cursor},
+            )
+            for entry in data["data"]:
+                user = entry["user"]
+                names[user["userId"]] = user["username"]
+                ranks[user["userId"]].append(entry["role"]["rank"])
+            cursor = data.get("nextPageCursor")
+            if not cursor:
+                return [GroupMember(i, name, highest_rank(ranks[i])) for i, name in names.items()]
 
     async def users_by_id(self, user_ids: list[int]) -> dict[int, RobloxUser]:
         found: dict[int, RobloxUser] = {}
