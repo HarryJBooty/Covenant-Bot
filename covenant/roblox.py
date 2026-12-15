@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import aiohttp
 
-from .ranks import MAIN_GROUP_ID, highest_rank
+from .ranks import BASE_ROLE_ID, MAIN_GROUP_ID, highest_rank
 
 
 class RobloxError(Exception):
@@ -28,8 +28,17 @@ class GroupMember:
 
 @dataclass(frozen=True)
 class Membership:
-    rank: int  # highest real rank in the main group, 0 if not in it
+    rank: int  # highest real rank in the main group, 0 if they have none
     groups: frozenset[int]  # every group they are in
+
+    @property
+    def pending(self) -> bool:
+        """In the main group, but not given a rank yet."""
+        return self.rank == 0 and MAIN_GROUP_ID in self.groups
+
+
+def role_rank(role: dict) -> int:
+    return 0 if role["id"] == BASE_ROLE_ID else role["rank"]
 
 
 class RobloxClient:
@@ -62,7 +71,7 @@ class RobloxClient:
             raise RobloxError("unexpected group response")
         ranks: dict[int, list[int]] = defaultdict(list)
         for entry in data["data"]:
-            ranks[entry["group"]["id"]].append(entry["role"]["rank"])
+            ranks[entry["group"]["id"]].append(role_rank(entry["role"]))
         return Membership(highest_rank(ranks.get(MAIN_GROUP_ID, ())), frozenset(ranks))
 
     async def group_members(self) -> list[GroupMember]:
@@ -79,7 +88,7 @@ class RobloxClient:
             for entry in data["data"]:
                 user = entry["user"]
                 names[user["userId"]] = user["username"]
-                ranks[user["userId"]].append(entry["role"]["rank"])
+                ranks[user["userId"]].append(role_rank(entry["role"]))
             cursor = data.get("nextPageCursor")
             if not cursor:
                 return [GroupMember(i, name, highest_rank(ranks[i])) for i, name in names.items()]

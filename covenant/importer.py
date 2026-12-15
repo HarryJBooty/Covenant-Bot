@@ -72,6 +72,8 @@ def plan_import(
             reason = f"{account.name} is already linked to someone else"
         elif claims[account.id] > 1:
             reason = f"several people match {account.name}"
+        elif account.rank == 0:
+            reason = f"{account.name} has no rank in the group yet"
         elif account.rank >= Tier.OFFICER:
             reason = f"{account.name} is {rank_name(account.rank)}, and officers must verify themselves"
         elif max(candidate.ranks, default=0) != account.rank:

@@ -16,7 +16,7 @@ from covenant.db import Database
 from covenant.ranks import DIVISIONS, RANKS, highest_rank, next_rank, nickname, normalise, tier_for
 from covenant.ranks import Tier
 from covenant.importer import Candidate, plan_import, report
-from covenant.roblox import GroupMember
+from covenant.roblox import GroupMember, RobloxClient
 from covenant.requirements import Requirement, Stats
 from covenant.roblox import Membership, RobloxError, RobloxUser
 from covenant.service import Service, ServiceError, plan_roles
@@ -430,3 +430,33 @@ async def test_run_import(service):
     # Verifying properly afterwards wins.
     await service.link(3, RECRUIT, "Recruit", "game")
     assert await service.db.member_by_discord(1) is None
+
+
+# --- members waiting for a background check -----------------------------------------------------------
+
+
+async def test_basic_members_get_nothing():
+    basic = {"id": 12884901889, "name": "Member", "rank": 1}
+    minor = {"id": 91681350, "name": "Species Minor III", "rank": 1}
+    main, rangers = {"id": 16389801}, {"id": 32448744}
+    client = RobloxClient(None)
+
+    async def membership(*entries):
+        async def fake(*args, **kwargs):
+            return {"data": [{"group": g, "role": r} for g, r in entries]}
+
+        client._json = fake
+        return await client.membership(1)
+
+    waiting = await membership((main, basic), (rangers, {"id": 5, "name": "Ranger", "rank": 2}))
+    assert waiting.pending and waiting.rank == 0
+    assert plan_roles({11, 77, 500}, waiting, {1: 11}, {32448744: 77}) == (set(), {11, 77})
+
+    for roles in ([minor], [basic, minor]):
+        cleared = await membership(*((main, r) for r in roles))
+        assert not cleared.pending and cleared.rank == 1
+    outsider = await membership((rangers, {"id": 5, "name": "Ranger", "rank": 2}))
+    assert not outsider.pending and outsider.rank == 0
+
+    plan = plan_import([person(1, "Newbie", ranks=())], [GroupMember(10, "Newbie", 0)], ())
+    assert not plan.matches and len(plan.doubtful) == 1

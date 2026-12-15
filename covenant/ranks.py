@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from enum import IntEnum
 
 MAIN_GROUP_ID = 16389801
+# The basic "Member" role everyone gets on joining. Roblox numbers it 1, the same as Species Minor III, so
+# it has to be told apart by id. Someone with nothing else is waiting for their background check.
+BASE_ROLE_ID = 12884901889
 NICKNAME_LIMIT = 32
 
 
@@ -89,7 +92,7 @@ DIVISIONS: dict[int, Division] = {
 
 
 def highest_rank(numbers: Iterable[int]) -> int:
-    """The highest real rank someone holds, ignoring dividers. 0 means not in the group."""
+    """The highest real rank someone holds, ignoring dividers. 0 means they have none."""
     return max((n for n in numbers if n in RANKS), default=0)
 
 
@@ -102,7 +105,7 @@ def next_rank(number: int | None) -> int | None:
 
 def rank_name(number: int | None) -> str:
     rank = RANKS.get(number or 0)
-    return rank.name if rank else "Not in the group"
+    return rank.name if rank else "No group rank"
 
 
 def tier_for(number: int | None) -> Tier:

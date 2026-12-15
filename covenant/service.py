@@ -52,6 +52,8 @@ def plan_roles(
 ) -> tuple[set[int], set[int]]:
     """(role ids to add, role ids to remove). Only roles in the two maps are ever touched."""
     wanted = {role for group, role in division_roles.items() if group in membership.groups}
+    if membership.pending:
+        wanted = set()  # nothing at all until their background check is done
     if membership.rank in rank_roles:
         wanted.add(rank_roles[membership.rank])
     managed = set(rank_roles.values()) | set(division_roles.values())
@@ -193,7 +195,9 @@ class Service:
                 rank=membership.rank,
                 username=username,
                 nickname=nickname(membership.rank, username),
-                divisions=[d.name for g, d in DIVISIONS.items() if g in membership.groups],
+                divisions=[]
+                if membership.pending
+                else [d.name for g, d in DIVISIONS.items() if g in membership.groups],
             )
             member = await self._find_member(discord_id)
             if member is None:
