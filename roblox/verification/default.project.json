@@ -1,0 +1,14 @@
+{
+  "name": "Covenant Verification Centre",
+  "tree": {
+    "$className": "DataModel",
+    "ServerScriptService": {
+      "VerifyServer": { "$path": "src/VerifyServer.server.luau" }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "VerifyClient": { "$path": "src/VerifyClient.client.luau" }
+      }
+    }
+  }
+}

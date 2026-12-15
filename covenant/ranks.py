@@ -1,0 +1,123 @@
+"""The group's ranks and divisions, and how they map to nicknames and Discord roles."""
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from enum import IntEnum
+
+MAIN_GROUP_ID = 16389801
+NICKNAME_LIMIT = 32
+
+
+class Tier(IntEnum):
+    """What someone may do with the bot. Values are the lowest group rank in the tier."""
+
+    MEMBER = 0
+    OFFICER = 17
+    HIGH_COMMAND = 19
+    LEAD_COMMAND = 22
+
+    @property
+    def label(self) -> str:
+        return self.name.replace("_", " ").title()
+
+
+@dataclass(frozen=True)
+class Rank:
+    number: int
+    name: str  # as on Roblox
+    prefix: str  # in nicknames
+    short: str = ""  # used only when the full prefix would go over Discord's limit
+
+
+def _species(number: int, tier: str, level: str) -> Rank:
+    return Rank(number, f"Species {tier} {level}", tier)
+
+
+# Divider ranks (4, 8, 12, 16, 21, 252) are left out on purpose: the bot never treats them as a rank.
+RANKS: dict[int, Rank] = {
+    r.number: r
+    for r in (
+        _species(1, "Minor", "III"),
+        _species(2, "Minor", "II"),
+        _species(3, "Minor", "I"),
+        _species(5, "Warrior", "III"),
+        _species(6, "Warrior", "II"),
+        _species(7, "Warrior", "I"),
+        _species(9, "Major", "III"),
+        _species(10, "Major", "II"),
+        _species(11, "Major", "I"),
+        _species(13, "Ultra", "III"),
+        _species(14, "Ultra", "II"),
+        _species(15, "Ultra", "I"),
+        Rank(17, "Officer", "Officer"),
+        Rank(18, "Commander", "Commander"),
+        Rank(19, "General", "General"),
+        Rank(20, "Field Marshal", "Field Marshal", "Marshal"),
+        Rank(22, "Supreme Commander", "Supreme Commander", "Supreme"),
+        Rank(23, "Arbiter", "Arbiter"),
+        Rank(24, "Kaidon", "Kaidon"),
+        Rank(25, "Deacon", "Deacon"),
+        Rank(254, "Prophet", "Prophet"),
+        Rank(255, "Imperial Admiral", "Imperial Admiral", "Admiral"),
+    )
+}
+
+# Ranks earned through requirements. Officer and above are chosen by hand.
+PROMOTION_LADDER: tuple[int, ...] = (1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15)
+
+
+@dataclass(frozen=True)
+class Division:
+    group_id: int
+    name: str
+    aliases: tuple[str, ...]  # other names its Discord role might have
+
+
+DIVISIONS: dict[int, Division] = {
+    d.group_id: d
+    for d in (
+        Division(32448744, "Navy Rangers", ("Navy Ranger", "Rangers", "Ranger")),
+        Division(32419815, "Covenant Honor Guard", ("Honor Guard", "Honour Guard")),
+        Division(33081203, "Covenant Inquisition", ("Inquisition",)),
+        Division(32448521, "Covenant Special Operations", ("Special Operations", "Spec Ops")),
+        Division(33896675, "Covenant High Council", ("High Council",)),
+        Division(33117718, "Zealot Order", ("Zealots", "Zealot")),
+        Division(934881737, "Ministry of Divine Ingenuity", ("Divine Ingenuity", "Ministry")),
+    )
+}
+
+
+def highest_rank(numbers: Iterable[int]) -> int:
+    """The highest real rank someone holds, ignoring dividers. 0 means not in the group."""
+    return max((n for n in numbers if n in RANKS), default=0)
+
+
+def next_rank(number: int | None) -> int | None:
+    if number not in PROMOTION_LADDER:
+        return None
+    index = PROMOTION_LADDER.index(number) + 1
+    return PROMOTION_LADDER[index] if index < len(PROMOTION_LADDER) else None
+
+
+def rank_name(number: int | None) -> str:
+    rank = RANKS.get(number or 0)
+    return rank.name if rank else "Not in the group"
+
+
+def tier_for(number: int | None) -> Tier:
+    return max(t for t in Tier if (number or 0) >= t)
+
+
+def nickname(rank_number: int, username: str) -> str:
+    rank = RANKS.get(rank_number)
+    if rank:
+        for prefix in (rank.prefix, rank.short):
+            if prefix and len(full := f"{prefix} {username}") <= NICKNAME_LIMIT:
+                return full
+    return username[:NICKNAME_LIMIT]
+
+
+def normalise(role_name: str) -> str:
+    """'[ SPECIES MAJOR III ]' and 'Species Major III' both become 'speciesmajoriii'."""
+    return re.sub(r"[^a-z0-9]", "", role_name.lower())
